@@ -525,7 +525,7 @@ def dispatch_active_campaign(
                 references=references,
                 attach_resume=bool(draft.selected_resume),
             )
-            if not success and err and any(k in err.lower() for k in ["connect", "closed", "broken pipe", "timeout", "reset", "abort"]):
+            if not success and err and any(k in err.lower() for k in ["connect", "closed", "broken pipe", "timeout", "reset", "abort", "getaddrinfo", "11001"]):
                 try:
                     if srv:
                         srv.quit()

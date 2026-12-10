@@ -310,7 +310,7 @@ def send_approved_batch(drafts: List[EmailDraft], config: AppConfig, limit: Opti
                     success, msg_id, err = send_single_draft(draft, config, server=srv, account=acc)
                     if success:
                         break
-                    if err and any(discon in err.lower() for discon in ["connect", "closed", "broken pipe", "timeout", "reset", "abort"]):
+                    if err and any(discon in err.lower() for discon in ["connect", "closed", "broken pipe", "timeout", "reset", "abort", "getaddrinfo", "11001"]):
                         try:
                             srv.quit()
                         except Exception:
