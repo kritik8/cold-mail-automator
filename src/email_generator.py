@@ -1,10 +1,9 @@
 """Cold email generation engine following Ankur Tyagi's cold outreach principles."""
 import json
 import uuid
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, Tuple
 from datetime import datetime
 from src.models import Lead, EmailDraft, ResumeProfile, SenderProfile
-from src.resume_selector import select_best_resume
 from src.quality_checker import evaluate_email_quality
 from src.llm import call_llm
 from src.logger import get_logger
@@ -12,14 +11,58 @@ from src.logger import get_logger
 logger = get_logger()
 
 
+def _format_salutation_name(name: str) -> str:
+    """Use full '<Company> Team' for team/generic names, otherwise first name."""
+    clean = (name or "").strip()
+    if not clean:
+        return "there"
+    if any(w in clean.lower() for w in ["team", "recruiting", "hiring", "careers", "hr"]):
+        return clean
+    return clean.split()[0]
+
+
+def _pick_heuristic_resume(lead: Lead, resume_profiles: Dict[str, ResumeProfile]) -> str:
+    """Select the best matching resume filename from available profiles using domain keywords."""
+    if not resume_profiles:
+        return "Kritik_Jain_CV.pdf"
+
+    available = list(resume_profiles.keys())
+    lead_txt = f"{lead.company} {lead.role} {lead.notes}".lower()
+
+    if any(k in lead_txt for k in ["computer vision", "vision", "yolo", "research", "deep learning", "robotics"]):
+        for r_file, prof in resume_profiles.items():
+            if "vision" in prof.resume_name.lower() or "research" in prof.resume_name.lower() or "cv4" in r_file.lower():
+                return r_file
+
+    if any(k in lead_txt for k in ["ai", "llm", "rag", "agent", "genai", "machine learning", "ml", "nlp", "fde"]):
+        for r_file, prof in resume_profiles.items():
+            if "applied ai" in prof.resume_name.lower() or "llm" in prof.resume_name.lower() or "cv3" in r_file.lower():
+                return r_file
+
+    if any(k in lead_txt for k in ["full-stack", "fullstack", "react", "next.js", "node", "frontend", "web", "gtm"]):
+        for r_file, prof in resume_profiles.items():
+            if "web" in prof.resume_name.lower() or "full-stack" in prof.resume_name.lower() or "cv2" in r_file.lower():
+                return r_file
+
+    for r_file, prof in resume_profiles.items():
+        if "backend" in prof.resume_name.lower() or "distributed" in prof.resume_name.lower() or r_file.lower() == "kritik_jain_cv.pdf":
+            return r_file
+
+    return available[0]
+
+
 def build_unified_generation_prompt(
     lead: Lead,
     resume_profiles: Dict[str, ResumeProfile],
     sender: SenderProfile,
-    company_context: Dict[str, str]
+    company_context: Dict[str, str],
+    sender_email_override: Optional[str] = None,
 ) -> str:
     """Construct a unified prompt that selects the optimal resume and writes the cold email in one call."""
-    first_name = lead.name.split()[0] if lead.name else "there"
+    salutation_name = _format_salutation_name(lead.name)
+    degree = sender.education.get("degree", "B.Tech in Information Technology")
+    institution = sender.education.get("institution", "IIIT Bhopal")
+    reply_email = sender_email_override or sender.email
 
     resumes_summary = {}
     for filename, prof in resume_profiles.items():
@@ -31,19 +74,21 @@ def build_unified_generation_prompt(
             "projects": prof.strongest_projects[:2]
         }
 
+    default_resume = next(iter(resume_profiles.keys()), "Kritik_Jain_CV.pdf")
+
     prompt = f"""
-You are an expert cold outreach copywriter writing a high-impact, human, 1-on-1 cold email for an engineering internship/new-grad opportunity for Kritik Jain.
+You are an expert cold outreach copywriter writing a high-impact, human, 1-on-1 cold email for an engineering internship/new-grad opportunity for {sender.name}.
 
 CANDIDATE PROFILE:
 Name: {sender.name}
-Background: Computer Science & Engineering undergraduate at IIIT Bhopal.
+Background: Final-year {degree} student at {institution} (strictly state Information Technology, never Computer Science).
 Portfolio: {sender.links.get('portfolio')} | GitHub: {sender.links.get('github')} | LinkedIn: {sender.links.get('linkedin')}
 
 AVAILABLE RESUMES:
 {json.dumps(resumes_summary, indent=2)}
 
 RECIPIENT & COMPANY DETAILS:
-- Contact Name: {lead.name} (Address as 'Hi {first_name},')
+- Contact Name: {lead.name} (Address as 'Hi {salutation_name},')
 - Role: {lead.role if lead.role else 'Engineering / Leadership / HR'}
 - Company: {lead.company}
 - Notes / Context: {lead.notes if lead.notes else 'None provided'}
@@ -51,19 +96,19 @@ RECIPIENT & COMPANY DETAILS:
 - Scraped Job Info: {company_context.get('job_posting_info', 'Not available')[:600]}
 
 TASKS:
-1. Select the SINGLE most appropriate resume from the available resumes for this company/role (AI/ML track -> AI resume, Backend/Infra track -> Backend resume, Full-stack/Web -> Full-stack resume).
+1. Select the SINGLE most appropriate resume filename from AVAILABLE RESUMES above for this company/role.
 2. Write a cold email strictly following the Ankur Tyagi Cold Outreach Principles:
    - Target length: 60–120 words, 3–5 sentences.
    - Line 1 (Context Hook): Start from what the recipient or company is building. Never say "I hope this email finds you well" or "My name is...".
    - Line 2-3 (Value & Proof Point): Reference ONE or TWO specific relevant technical accomplishments/projects from the selected resume that directly overlap with their stack/challenges.
-   - Line 4 (Clear Action/Ask): A low-friction question asking if they are open to considering you for an engineering internship / new-grad role or a brief conversation.
+   - Line 4 (Clear Action/Ask): A low-friction question asking if they are open to considering you for an engineering internship / early-career role or a brief conversation.
    - Tone: authentic, human, concise. Absolutely NO corporate fluff ("esteemed organization", "passionate individual", "revolutionary").
 3. Generate 3 distinct natural subject lines (e.g. 'Backend systems at {lead.company} — quick question', 'Interested in what you are building at {lead.company}'). Pick the best one for the primary subject.
 4. Append a clean signature:
-Best,
+Warmly,
 {sender.name}
-B.Tech, IIIT Bhopal
-{sender.email} | Portfolio: {sender.links.get('portfolio', '')} | GitHub: {sender.links.get('github', '')}
+
+[GitHub]({sender.links.get('github', '')}) | [Portfolio]({sender.links.get('portfolio', '')}) | [LinkedIn]({sender.links.get('linkedin', '')})
 
 OUTPUT FORMAT:
 Return strictly a JSON object with this exact structure:
@@ -71,7 +116,7 @@ Return strictly a JSON object with this exact structure:
   "recipient_name": "{lead.name}",
   "company": "{lead.company}",
   "role": "{lead.role}",
-  "selected_resume": "resume_1.pdf",
+  "selected_resume": "{default_resume}",
   "resume_reason": "Brief 1-sentence explanation of why this resume was selected",
   "subject": "Primary chosen subject line",
   "alternative_subjects": [
@@ -87,6 +132,56 @@ Return strictly a JSON object with this exact structure:
     return prompt.strip()
 
 
+def generate_followup_draft(
+    name: str,
+    company: str,
+    role: str,
+    original_subject: str,
+    sender: SenderProfile,
+    sender_email_override: Optional[str] = None,
+    variant_idx: int = 0,
+) -> Tuple[str, str]:
+    """Generate a concise, polite 2-day follow-up subject and body."""
+    salutation_name = _format_salutation_name(name)
+    role_phrase = (role or "software engineering internship").strip().lower()
+    reply_email = sender_email_override or sender.email
+    portfolio = sender.links.get("portfolio", "https://kritikjain.in")
+    github = sender.links.get("github", "https://github.com/kritik8")
+    linkedin = sender.links.get("linkedin", "https://www.linkedin.com/in/kritik-jain-064350356/")
+
+    fu_subject = original_subject if original_subject.lower().startswith("re:") else f"Re: {original_subject}"
+
+    signoff = (
+        f"Warmly,\n{sender.name}\n\n"
+        f"[GitHub]({github}) | [Portfolio]({portfolio}) | [LinkedIn]({linkedin})"
+    )
+
+    v = variant_idx % 3
+    if v == 0:
+        body = (
+            f"Hi {salutation_name},\n\n"
+            f"Wanted to quickly follow up on my note from two days ago regarding potential {role_phrase} opportunities at {company}.\n\n"
+            f"My resume is attached again in case it's helpful—happy to share more details or jump on a quick call if your team is hiring.\n\n"
+            f"{signoff}"
+        )
+    elif v == 1:
+        body = (
+            f"Hi {salutation_name},\n\n"
+            f"Bumping my earlier email about {role_phrase} roles at {company} in case it got buried this week.\n\n"
+            f"Would love to know if there's an engineering team where my Go/Python/AI background could add value. Thanks for your time!\n\n"
+            f"{signoff}"
+        )
+    else:
+        body = (
+            f"Hi {salutation_name},\n\n"
+            f"Checking in briefly on my note from earlier this week regarding {role_phrase} openings at {company}.\n\n"
+            f"Please let me know if you're open to a short chat or if there's someone else on the engineering team I should reach out to.\n\n"
+            f"{signoff}"
+        )
+
+    return fu_subject, body
+
+
 def generate_email_for_lead(
     lead: Lead,
     resume_profiles: Dict[str, ResumeProfile],
@@ -94,35 +189,23 @@ def generate_email_for_lead(
     company_context: Optional[Dict[str, str]] = None,
     model: str = "google/gemini-3-flash-preview",
     api_key: Optional[str] = None,
-    api_base: Optional[str] = None
+    api_base: Optional[str] = None,
+    sender_email_override: Optional[str] = None,
 ) -> EmailDraft:
     """Generate and validate a single cold email draft for a lead in a unified single LLM call."""
     context = company_context or {}
-
-    # Determine fallback resume heuristically
-    fallback_resume = "resume_1.pdf"
-    if resume_profiles:
-        lead_txt = f"{lead.company} {lead.role} {lead.notes}".lower()
-        if any(k in lead_txt for k in ["ai", "llm", "rag", "agent", "machine learning"]):
-            for r_file, prof in resume_profiles.items():
-                if "ai" in prof.resume_name.lower():
-                    fallback_resume = r_file
-                    break
-        elif any(k in lead_txt for k in ["backend", "go", "golang", "distributed", "infra", "microservices"]):
-            for r_file, prof in resume_profiles.items():
-                if "backend" in prof.resume_name.lower():
-                    fallback_resume = r_file
-                    break
+    fallback_resume = _pick_heuristic_resume(lead, resume_profiles)
 
     prompt = build_unified_generation_prompt(
         lead=lead,
         resume_profiles=resume_profiles,
         sender=sender,
-        company_context=context
+        company_context=context,
+        sender_email_override=sender_email_override,
     )
 
     fallback_data = {
-        "name": lead.name,
+        "name": _format_salutation_name(lead.name),
         "company": lead.company,
         "role": lead.role,
         "notes": lead.notes,
@@ -146,7 +229,7 @@ def generate_email_for_lead(
     selected_resume = response.get("selected_resume") or fallback_resume
     if not selected_resume.endswith(".pdf"):
         selected_resume += ".pdf"
-    if selected_resume not in resume_profiles:
+    if resume_profiles and selected_resume not in resume_profiles:
         selected_resume = fallback_resume
 
     resume_reason = response.get("resume_reason") or f"Matched technical profile to {lead.company}."
@@ -155,6 +238,15 @@ def generate_email_for_lead(
     body = response.get("email_body") or ""
     personalization_sig = response.get("personalization_signal") or lead.notes or lead.company
     confidence = float(response.get("confidence", 0.92))
+
+    fu_subject, fu_body = generate_followup_draft(
+        name=lead.name,
+        company=lead.company,
+        role=lead.role or "",
+        original_subject=subject,
+        sender=sender,
+        sender_email_override=sender_email_override,
+    )
 
     draft = EmailDraft(
         id=str(uuid.uuid4())[:8],
@@ -169,6 +261,9 @@ def generate_email_for_lead(
         resume_reason=resume_reason,
         personalization_signal=personalization_sig,
         confidence=confidence,
+        sender_email=sender_email_override,
+        followup_subject=fu_subject,
+        followup_body=fu_body,
         status="GENERATED",
         created_at=datetime.now().isoformat()
     )

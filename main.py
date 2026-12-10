@@ -58,7 +58,7 @@ def command_analyze_resumes(config):
     
     if not profiles:
         print(f"{RED}No resume PDFs found in {config.resumes_dir}!{RESET}")
-        print("Please place resume_1.pdf, resume_2.pdf, and resume_3.pdf in the 'resumes/' folder.")
+        print("Please place your PDF resumes (e.g. Kritik_Jain_CV.pdf) in the 'resumes/' folder.")
         return
 
     for filename, prof in profiles.items():
@@ -105,9 +105,7 @@ def command_generate(args, config, logger):
     # Load resumes
     resume_profiles = load_resume_profiles(config.resumes_dir, config.config_dir)
     if not resume_profiles:
-        print(f"{YELLOW}Warning: No resumes found in {config.resumes_dir}. Generating starter resumes...{RESET}")
-        from generate_resumes import create_resume_pdf
-        # Generate defaults if absent
+        print(f"{YELLOW}Warning: No resumes found in {config.resumes_dir}.{RESET}")
         command_analyze_resumes(config)
         resume_profiles = load_resume_profiles(config.resumes_dir, config.config_dir)
 
@@ -149,8 +147,6 @@ def command_generate(args, config, logger):
         save_drafts(drafts, config.output_csv_path, config.output_json_path)
 
     print(f"\n{GREEN}All {len(drafts)} drafts successfully saved to:{RESET}")
-    print(f"  - {config.output_csv_path}")
-    print(f"  - {config.output_json_path}")
     print(f"  - {config.output_csv_path}")
     print(f"  - {config.output_json_path}")
     print(f"\nRun: {BOLD}python main.py review{RESET} to inspect and approve.")
@@ -197,10 +193,13 @@ def command_send(args, config):
 
 
 def command_status(config):
-    """Display summary of generated, approved, sent, and blacklisted contacts."""
+    """Display summary of active campaign, drafts, sent history, mailboxes, and blocklist."""
+    from src.storage import load_active_campaign
+
     drafts = load_drafts(config.output_json_path, config.output_csv_path)
     history = load_send_history(config.send_history_path)
     do_not_contact = load_do_not_contact(config.do_not_contact_path)
+    active_rows = load_active_campaign(config.active_campaign_path)
 
     counts = {
         "GENERATED": 0,
@@ -211,24 +210,30 @@ def command_status(config):
         "SKIPPED": 0,
         "DUPLICATE": 0
     }
-
     for d in drafts:
         counts[d.status] = counts.get(d.status, 0) + 1
+
+    active_pending = sum(1 for r in active_rows if (r.get("status") or "").upper() in {"", "PENDING", "GENERATED", "APPROVED"})
+    active_sent = sum(1 for r in active_rows if (r.get("status") or "").upper() == "SENT")
+    active_fu_pending = sum(
+        1 for r in active_rows
+        if (r.get("status") or "").upper() == "SENT" and (r.get("followup_status") or "").upper() in {"", "PENDING"}
+    )
 
     print(f"\n{CYAN}============================================================{RESET}")
     print(f"  {BOLD}COLD MAIL AUTOMATOR — SYSTEM STATUS{RESET}")
     print(f"{CYAN}============================================================{RESET}")
-    print(f"Total Drafts:           {len(drafts)}")
-    print(f"  • {YELLOW}Generated / Pending:{RESET}  {counts['GENERATED']}")
-    print(f"  • {GREEN}Approved (Ready):{RESET}    {counts['APPROVED']}")
-    print(f"  • {RED}Rejected:{RESET}            {counts['REJECTED']}")
-    print(f"  • {GREEN}Sent (Current File):{RESET} {counts['SENT']}")
-    print(f"  • {RED}Failed:{RESET}              {counts['FAILED']}")
+    print(f"Active Campaign Queue:  {len(active_rows)} total ({active_pending} pending, {active_sent} sent, {active_fu_pending} follow-up pending)")
+    print(f"Output Drafts File:     {len(drafts)} ({counts['APPROVED']} approved, {counts['GENERATED']} generated)")
     print(f"------------------------------------------------------------")
     print(f"Total Sent in History:  {len(history)}")
     print(f"Do-Not-Contact List:    {len(do_not_contact)}")
     print(f"LLM Model:              {config.llm_model}")
-    print(f"Sender:                 {config.sender_profile.name} <{config.smtp_username}>")
+    print(f"Daily Limits / Mailbox: {config.daily_initial_limit_per_account} initial + {config.daily_followup_limit_per_account} follow-ups ({config.followup_delay_days}-day delay)")
+    print(f"Configured Mailboxes:")
+    for acc in config.smtp_accounts:
+        state = f"{GREEN}ACTIVE{RESET}" if acc.is_active else f"{YELLOW}NO PASSWORD IN .env{RESET}"
+        print(f"  • {acc.email} [{state}]")
     print(f"{CYAN}============================================================{RESET}\n")
 
 
@@ -258,10 +263,36 @@ def main():
     subparsers.add_parser("status", help="Show system status and stats")
 
     # test-email
-    subparsers.add_parser("test-email", help="Send a single verification email to TEST_EMAIL")
+    test_parser = subparsers.add_parser("test-email", help="Send verification email(s) to TEST_EMAIL")
+    test_parser.add_argument("--account", default=None, help="Specific sender email to test (default: all active)")
 
     # analyze-resumes
     subparsers.add_parser("analyze-resumes", help="Inspect and build resume profile representations")
+
+    # ingest
+    ingest_parser = subparsers.add_parser("ingest", help="Clean and ingest CSV/XLSX leads into data/active_campaign.csv")
+    ingest_parser.add_argument("file", help="Path to raw CSV or XLSX file")
+    ingest_parser.add_argument("--sheet", default=None, help="Optional Excel sheet name")
+    ingest_parser.add_argument("--append", action="store_true", help="Append to existing active_campaign.csv")
+
+    # dispatch (dual-mailbox + 2-day follow-up)
+    disp_parser = subparsers.add_parser("dispatch", help="Run or dry-run today's dual-mailbox batch from active_campaign.csv")
+    disp_mode = disp_parser.add_mutually_exclusive_group()
+    disp_mode.add_argument("--dry-run", action="store_true", help="Preview dual-mailbox queues and sample emails (default)")
+    disp_mode.add_argument("--live", action="store_true", help="Send live emails via active SMTP mailboxes")
+    disp_parser.add_argument("--date", default=None, help="Target date YYYY-MM-DD (default: today)")
+    disp_parser.add_argument("--time", default=None, help="Optional wait-until time (HH:MM or YYYY-MM-DD HH:MM:SS)")
+    disp_parser.add_argument("--initial-limit", type=int, default=None, help="Override daily initial send limit per mailbox")
+    disp_parser.add_argument("--followup-limit", type=int, default=None, help="Override daily follow-up send limit per mailbox")
+    disp_parser.add_argument("--min-delay", type=int, default=None, help="Override minimum jitter delay in seconds")
+    disp_parser.add_argument("--max-delay", type=int, default=None, help="Override maximum jitter delay in seconds")
+    disp_parser.add_argument("--mock", action="store_true", help="Use offline mock LLM generation")
+
+    # find-leads
+    lf_parser = subparsers.add_parser("find-leads", help="Discover fresh startup leads via YC/RSS + LiteLLM + MX check")
+    lf_parser.add_argument("--source", choices=["all", "yc", "rss"], default="all")
+    lf_parser.add_argument("--limit", type=int, default=15)
+    lf_parser.add_argument("--no-mx", action="store_true")
 
     # schedule-send
     sched_parser = subparsers.add_parser("schedule-send", help="Schedule approved emails to be sent at a specific date and time")
@@ -285,10 +316,30 @@ def main():
     elif args.command == "schedule-send":
         from src.scheduler import run_scheduled_job
         run_scheduled_job(args.time, limit=args.limit)
+    elif args.command == "ingest":
+        from src.clean_leads import ingest_leads_to_active_campaign, print_ingestion_summary
+        summary = ingest_leads_to_active_campaign(args.file, sheet_name=args.sheet, append=args.append)
+        print_ingestion_summary(summary)
+    elif args.command == "dispatch":
+        from src.scheduler import dispatch_active_campaign
+        dispatch_active_campaign(
+            dry_run=not args.live,
+            target_date=args.date,
+            target_time=args.time,
+            initial_limit=args.initial_limit,
+            followup_limit=args.followup_limit,
+            min_delay=args.min_delay,
+            max_delay=args.max_delay,
+            force_mock_llm=args.mock,
+        )
+    elif args.command == "find-leads":
+        from src.lead_finder import discover_leads
+        res = discover_leads(source=args.source, limit=args.limit, verify_mx=not args.no_mx)
+        print(f"Discovered {res['appended_count']} new leads -> {res['output_csv']}")
     elif args.command == "status":
         command_status(config)
     elif args.command == "test-email":
-        send_test_email(config)
+        send_test_email(config, account_email=args.account)
     elif args.command == "analyze-resumes":
         command_analyze_resumes(config)
     else:

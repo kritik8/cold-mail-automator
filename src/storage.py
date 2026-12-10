@@ -1,5 +1,6 @@
-"""Storage and persistence utilities for drafts, send history, and blacklist."""
+"""Storage and persistence utilities for drafts, send history, active campaign, and blacklist."""
 import os
+import csv
 import json
 import pandas as pd
 from typing import List, Dict, Set, Optional, Any
@@ -8,22 +9,65 @@ from src.logger import get_logger
 
 logger = get_logger()
 
+ACTIVE_CAMPAIGN_COLUMNS = [
+    "name",
+    "email",
+    "company",
+    "role",
+    "category",
+    "company_url",
+    "linkedin_url",
+    "job_url",
+    "notes",
+    "selected_resume",
+    "resume_reason",
+    "subject",
+    "body",
+    "followup_subject",
+    "followup_body",
+    "sender_email",
+    "status",
+    "sent_at",
+    "message_id",
+    "followup_due_date",
+    "followup_status",
+    "followup_sent_at",
+    "followup_message_id",
+    "replied",
+    "bounced",
+    "unsubscribed",
+]
+
 
 def load_do_not_contact(file_path: str) -> Set[str]:
-    """Load set of blacklisted emails from do_not_contact.txt."""
+    """Load set of blacklisted emails or domains from do_not_contact.txt."""
     if not os.path.exists(file_path):
         return set()
 
-    emails = set()
+    entries = set()
     try:
         with open(file_path, "r", encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
                 if line and not line.startswith("#"):
-                    emails.add(line.lower())
+                    entries.add(line.lower())
     except Exception as e:
         logger.error(f"Error reading do_not_contact list {file_path}: {e}")
-    return emails
+    return entries
+
+
+def is_blocked_contact(email: str, do_not_contact: Set[str]) -> bool:
+    """Return True if email or its domain matches an entry in do_not_contact."""
+    if not email or not do_not_contact:
+        return False
+    clean = email.strip().lower()
+    if clean in do_not_contact:
+        return True
+    if "@" in clean:
+        domain = clean.split("@", 1)[1]
+        if domain in do_not_contact or f"@{domain}" in do_not_contact:
+            return True
+    return False
 
 
 def add_to_do_not_contact(file_path: str, email: str) -> None:
@@ -41,22 +85,107 @@ def load_send_history(file_path: str) -> Dict[str, Dict[str, Any]]:
         return {}
     try:
         with open(file_path, "r", encoding="utf-8") as f:
-            return json.load(f)
+            data = json.load(f)
+            return {k.strip().lower(): v for k, v in data.items()}
     except Exception as e:
         logger.error(f"Error loading send history {file_path}: {e}")
         return {}
 
 
-def record_send_event(file_path: str, email: str, record: Dict[str, Any]) -> None:
-    """Record a sent email entry into send_history.json."""
+def save_send_history(file_path: str, history: Dict[str, Dict[str, Any]]) -> None:
+    """Persist send history dictionary to send_history.json."""
     os.makedirs(os.path.dirname(file_path), exist_ok=True)
-    history = load_send_history(file_path)
-    history[email.lower()] = record
     try:
         with open(file_path, "w", encoding="utf-8") as f:
             json.dump(history, f, indent=2)
     except Exception as e:
-        logger.error(f"Failed to record send history for {email}: {e}")
+        logger.error(f"Failed to save send history {file_path}: {e}")
+
+
+def record_send_event(file_path: str, email: str, record: Dict[str, Any]) -> None:
+    """Record an initial sent email entry into send_history.json."""
+    history = load_send_history(file_path)
+    key = email.strip().lower()
+    existing = history.get(key, {})
+    merged = {**existing, **record}
+    history[key] = merged
+    save_send_history(file_path, history)
+
+
+def record_followup_event(file_path: str, email: str, record: Dict[str, Any]) -> None:
+    """Record a sent follow-up email entry into send_history.json preserving initial metadata."""
+    history = load_send_history(file_path)
+    key = email.strip().lower()
+    existing = history.get(key, {"status": "SENT"})
+    existing.update(record)
+    history[key] = existing
+    save_send_history(file_path, history)
+
+
+def get_daily_send_counts(
+    history: Dict[str, Dict[str, Any]],
+    date_str: str,
+    default_sender: str = "jkritik8@gmail.com",
+) -> Dict[str, Dict[str, int]]:
+    """Count initial and follow-up emails sent per sender_email on date_str (YYYY-MM-DD)."""
+    counts: Dict[str, Dict[str, int]] = {}
+
+    def _inc(sender: str, kind: str) -> None:
+        s = (sender or default_sender).strip().lower()
+        if s not in counts:
+            counts[s] = {"initial": 0, "followup": 0}
+        counts[s][kind] += 1
+
+    for rec in history.values():
+        if not isinstance(rec, dict):
+            continue
+        sent_at = str(rec.get("sent_at") or "")
+        if sent_at.startswith(date_str):
+            _inc(rec.get("sender_email") or default_sender, "initial")
+        fu_sent_at = str(rec.get("followup_1_sent_at") or "")
+        if fu_sent_at.startswith(date_str):
+            fu_sender = rec.get("followup_1_sender_email") or rec.get("sender_email") or default_sender
+            _inc(fu_sender, "followup")
+
+    return counts
+
+
+def load_active_campaign(file_path: str) -> List[Dict[str, str]]:
+    """Load rows from data/active_campaign.csv with normalized columns."""
+    if not os.path.exists(file_path):
+        return []
+    rows: List[Dict[str, str]] = []
+    try:
+        with open(file_path, "r", newline="", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                normalized = {col: (row.get(col) or "").strip() for col in ACTIVE_CAMPAIGN_COLUMNS}
+                for k, v in row.items():
+                    if k and k not in normalized:
+                        normalized[k] = (v or "").strip()
+                rows.append(normalized)
+    except Exception as e:
+        logger.error(f"Error loading active campaign {file_path}: {e}")
+    return rows
+
+
+def save_active_campaign(rows: List[Dict[str, Any]], file_path: str) -> None:
+    """Save rows to data/active_campaign.csv preserving standard column order."""
+    os.makedirs(os.path.dirname(file_path), exist_ok=True)
+    extra_cols: List[str] = []
+    for r in rows:
+        for k in r.keys():
+            if k not in ACTIVE_CAMPAIGN_COLUMNS and k not in extra_cols:
+                extra_cols.append(k)
+    fieldnames = ACTIVE_CAMPAIGN_COLUMNS + extra_cols
+    try:
+        with open(file_path, "w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=fieldnames)
+            writer.writeheader()
+            for r in rows:
+                writer.writerow({k: ("" if r.get(k) is None else str(r.get(k))) for k in fieldnames})
+    except Exception as e:
+        logger.error(f"Error saving active campaign {file_path}: {e}")
 
 
 def save_drafts(drafts: List[EmailDraft], csv_path: str, json_path: str) -> None:
@@ -87,6 +216,8 @@ def save_drafts(drafts: List[EmailDraft], csv_path: str, json_path: str) -> None
                 "confidence": d.confidence,
                 "quality_score": d.quality_score,
                 "status": d.status,
+                "sender_email": d.sender_email or "",
+                "message_id": d.message_id or "",
                 "sent_at": d.sent_at or "",
                 "error_message": d.error_message or ""
             })
@@ -119,11 +250,13 @@ def load_drafts(json_path: str, csv_path: Optional[str] = None) -> List[EmailDra
                     role=str(row.get("role", "")),
                     subject=str(row.get("subject", "")),
                     body=str(row.get("body", "")),
-                    selected_resume=str(row.get("selected_resume", "resume_1.pdf")),
+                    selected_resume=str(row.get("selected_resume", "Kritik_Jain_CV.pdf")),
                     resume_reason=str(row.get("resume_reason", "")),
                     confidence=float(row.get("confidence", 0.90)),
                     quality_score=float(row.get("quality_score", 1.0)),
                     status=str(row.get("status", "GENERATED")),
+                    sender_email=str(row.get("sender_email", "")) or None,
+                    message_id=str(row.get("message_id", "")) or None,
                     sent_at=str(row.get("sent_at", "")) or None,
                     error_message=str(row.get("error_message", "")) or None
                 ))
@@ -136,7 +269,6 @@ def load_drafts(json_path: str, csv_path: Optional[str] = None) -> List[EmailDra
 
 def _append_row_to_csv(file_path: str, row: Dict[str, Any], fieldnames: List[str]) -> None:
     """Helper to append a clean row to CSV, creating headers if the file is new."""
-    import csv
     file_exists = os.path.exists(file_path) and os.path.getsize(file_path) > 0
     with open(file_path, mode="a", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
@@ -149,7 +281,6 @@ def _remove_row_from_csv(file_path: str, email_lower: str) -> None:
     """Helper to remove a sent email row from pending CSV sheets."""
     if not os.path.exists(file_path):
         return
-    import csv
     rows = []
     fieldnames = []
     with open(file_path, mode="r", newline="", encoding="utf-8") as f:
@@ -171,12 +302,11 @@ def sync_trackers_on_send(
     now_str: str,
     campaign_name: Optional[str] = None
 ) -> None:
-    """Automatically update pending and sent CSV sheets when an email is sent."""
+    """Legacy helper retained for compatibility with external trackers/tests."""
     try:
         clean_date = now_str.replace("T", " ")[:19]
         email_lower = draft.email.strip().lower()
 
-        # 1. Determine campaign if not explicitly provided
         if not campaign_name:
             c_low = draft.company.lower()
             e_low = draft.email.lower()
@@ -187,7 +317,6 @@ def sync_trackers_on_send(
             else:
                 campaign_name = "India Founders & Tech"
 
-        # Determine target sent CSV
         if "uk" in campaign_name.lower():
             target_sent_file = os.path.join(data_dir, "sent_uk_campaign.csv")
         elif "us" in campaign_name.lower():
@@ -208,17 +337,14 @@ def sync_trackers_on_send(
         }
         sent_fields = ["Name", "Company", "Email", "Role", "Subject", "Resume", "Campaign", "Status", "Date Sent"]
 
-        # Append to target sent file and master sent_all_outreach.csv
         _append_row_to_csv(target_sent_file, sent_row, sent_fields)
         master_sent_file = os.path.join(data_dir, "sent_all_outreach.csv")
         _append_row_to_csv(master_sent_file, sent_row, sent_fields)
 
-        # 2. Remove sent email from pending CSV files
         for pending_fname in ["pending_india_founders.csv", "pending_all_outreach.csv"]:
             pending_path = os.path.join(data_dir, pending_fname)
             _remove_row_from_csv(pending_path, email_lower)
 
-        # 3. Update founder_outreach_tracker.csv if present
         tracker_path = os.path.join(data_dir, "founder_outreach_tracker.csv")
         if os.path.exists(tracker_path):
             try:

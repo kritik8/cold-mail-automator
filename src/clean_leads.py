@@ -1,15 +1,30 @@
-"""Data cleaner and merger for dirty contact CSVs."""
+"""Data cleaner, normalizer, and active campaign ingestion pipeline for CSV/XLSX leads."""
+import os
 import re
 import csv
-import os
+import argparse
 import pandas as pd
-from typing import List, Dict, Tuple, Set
+from typing import List, Dict, Tuple, Set, Optional, Any
+
+from src.config import load_config
+from src.csv_loader import is_valid_email, read_tabular_leads
+from src.storage import (
+    load_do_not_contact,
+    is_blocked_contact,
+    load_send_history,
+    load_active_campaign,
+    save_active_campaign,
+    ACTIVE_CAMPAIGN_COLUMNS,
+)
+from src.logger import get_logger
+
+logger = get_logger()
 
 EMAIL_REGEX = re.compile(r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+')
 
+
 def extract_name_from_email_or_url(email: str, url: str = "") -> str:
     """Infer clean human full name from email prefix, domain, or LinkedIn URL."""
-    # Specific known email mappings
     known_email_names = {
         "hjain2@atlassian.com": "Himanshu Jain",
         "phasija@atlassian.com": "Prateek Hasija",
@@ -40,7 +55,7 @@ def extract_name_from_email_or_url(email: str, url: str = "") -> str:
         "girish@enumerate.ai": "Girish Kumar",
         "neeta@moleculeai.net": "Neeta Singal",
         "bshekar@iitb.ac.in": "Bharath Shekar",
-        "saifee@rampp.ai": "Huzefa Saifee"
+        "saifee@rampp.ai": "Huzefa Saifee",
     }
     if email.lower() in known_email_names:
         return known_email_names[email.lower()]
@@ -63,12 +78,12 @@ def extract_name_from_email_or_url(email: str, url: str = "") -> str:
 
 
 def clean_company_name(comp: str, email: str = "") -> str:
-    comp = comp.strip()
-    if not comp and email:
+    """Normalize known company names and derive fallback from email domain."""
+    comp = (comp or "").strip()
+    if not comp and email and "@" in email:
         domain = email.split('@')[1].split('.')[0]
         comp = domain.capitalize()
-    
-    # Clean known company name typos
+
     mapping = {
         "Microsofthyd": "Microsoft",
         "MicrosoftNoida": "Microsoft",
@@ -86,137 +101,183 @@ def clean_company_name(comp: str, email: str = "") -> str:
         "GoCodeo": "GoCodeo",
         "Deepmost Innovations": "Deepmost AI",
         "SyntX by OrangeCat": "SyntX",
-        "Word Works Ai": "Word Works AI"
+        "Word Works Ai": "Word Works AI",
     }
     return mapping.get(comp, comp)
 
 
-def parse_hr_email_list(file_path: str) -> List[Dict[str, str]]:
-    leads = []
-    if not os.path.exists(file_path):
-        return leads
-
-    with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-        reader = csv.reader(f)
-        header = next(reader, None)
-        
-        for row in reader:
-            if not row or len(row) < 2:
-                continue
-            company_raw = row[0].strip()
-            mail_raw = row[1].strip()
-            linkedin_url = row[2].strip() if len(row) > 2 else ""
-
-            # Extract all valid emails in the cell
-            found_emails = EMAIL_REGEX.findall(mail_raw)
-            if not found_emails:
-                continue
-
-            company = clean_company_name(company_raw, found_emails[0])
-
-            for em in found_emails:
-                em_clean = em.strip().lower()
-                name = extract_name_from_email_or_url(em_clean, linkedin_url)
-                
-                # Role inference
-                role = "Talent Acquisition / HR"
-                if "software" in linkedin_url.lower() or "developer" in linkedin_url.lower():
-                    role = "Engineering Team"
-
-                leads.append({
-                    "name": name,
-                    "email": em_clean,
-                    "company": company,
-                    "role": role,
-                    "company_url": "",
-                    "linkedin_url": linkedin_url,
-                    "job_url": "",
-                    "notes": "Outreach to HR / Talent Acquisition contact for tech hiring & internship roles."
-                })
-    return leads
+def _clean_cell(val: Any) -> str:
+    if val is None or (isinstance(val, float) and pd.isna(val)):
+        return ""
+    s = str(val).strip()
+    return "" if s.lower() == "nan" else s
 
 
-def parse_founders_list(file_path: str) -> List[Dict[str, str]]:
-    leads = []
-    if not os.path.exists(file_path):
-        return leads
+def ingest_leads_to_active_campaign(
+    input_path: str,
+    active_campaign_path: Optional[str] = None,
+    send_history_path: Optional[str] = None,
+    do_not_contact_path: Optional[str] = None,
+    sheet_name: Optional[str] = None,
+    append: bool = False,
+) -> Dict[str, Any]:
+    """
+    Read a CSV or XLSX leads file, normalize and clean leads, deduplicate,
+    filter against send_history.json and do_not_contact.txt, and write data/active_campaign.csv.
+    """
+    cfg = load_config()
+    active_path = active_campaign_path or cfg.active_campaign_path
+    history_path = send_history_path or cfg.send_history_path
+    dnc_path = do_not_contact_path or cfg.do_not_contact_path
 
-    with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-        reader = csv.reader(f)
-        header = next(reader, None)
+    if not os.path.exists(input_path):
+        raise FileNotFoundError(f"Input leads file not found: {input_path}")
 
-        for row in reader:
-            if not row or len(row) < 3:
-                continue
-            company_raw = row[0].strip()
-            founder_raw = row[1].strip()
-            mail1_raw = row[2].strip() if len(row) > 2 else ""
-            mail2_raw = row[3].strip() if len(row) > 3 else ""
+    df = read_tabular_leads(input_path, sheet_name=sheet_name)
 
-            # Extract emails
-            found_emails = []
-            found_emails.extend(EMAIL_REGEX.findall(mail1_raw))
-            found_emails.extend(EMAIL_REGEX.findall(mail2_raw))
+    history = load_send_history(history_path)
+    sent_emails = set(history.keys())
+    do_not_contact = load_do_not_contact(dnc_path)
 
-            if not found_emails:
-                continue
+    existing_rows: List[Dict[str, str]] = []
+    seen_emails: Set[str] = set()
+    if append and os.path.exists(active_path):
+        existing_rows = load_active_campaign(active_path)
+        for r in existing_rows:
+            if r.get("email"):
+                seen_emails.add(r["email"].strip().lower())
 
-            # Clean name
-            name = founder_raw
-            if not name:
-                name = extract_name_from_email_or_url(found_emails[0])
+    stats: Dict[str, Any] = {
+        "input_path": input_path,
+        "output_path": active_path,
+        "total_rows_read": 0,
+        "summary_rows_ignored": 0,
+        "invalid_emails_skipped": 0,
+        "duplicates_removed": 0,
+        "already_sent_skipped": 0,
+        "do_not_contact_skipped": 0,
+        "final_ready_count": 0,
+        "skipped_details": [],
+    }
 
-            # Select primary email (prefer work domain over free providers if available)
-            work_emails = [e for e in found_emails if not any(free in e.lower() for free in ["@gmail.", "@yahoo.", "@hotmail.", "@rediffmail."])]
-            selected_email = work_emails[0] if work_emails else found_emails[0]
-            selected_email = selected_email.strip().lower()
+    clean_rows: List[Dict[str, str]] = list(existing_rows)
 
-            # Clean company
-            company = clean_company_name(company_raw, selected_email)
-            if not company:
-                domain = selected_email.split('@')[1].split('.')[0]
-                company = domain.capitalize()
+    for idx, row in df.iterrows():
+        email = _clean_cell(row.get("email", "")).lower()
+        name = _clean_cell(row.get("name", ""))
+        company = _clean_cell(row.get("company", ""))
+        role = _clean_cell(row.get("role", ""))
+        category = _clean_cell(row.get("category", ""))
+        company_url = _clean_cell(row.get("company_url", ""))
+        linkedin_url = _clean_cell(row.get("linkedin_url", ""))
+        job_url = _clean_cell(row.get("job_url", ""))
+        notes = _clean_cell(row.get("notes", ""))
 
-            leads.append({
-                "name": name,
-                "email": selected_email,
-                "company": company,
-                "role": "Founder / Leadership",
-                "company_url": f"https://{selected_email.split('@')[1]}" if not any(free in selected_email for free in ["gmail", "yahoo", "hotmail", "rediff"]) else "",
-                "linkedin_url": "",
-                "job_url": "",
-                "notes": f"Founder outreach at {company} regarding engineering opportunities."
-            })
-    return leads
+        # Ignore footer/summary rows such as "Total | 50" with no email
+        sno_val = _clean_cell(row.get("sno", "")).lower()
+        if not email and (
+            not company
+            or company.lower() == "total"
+            or name.lower() == "total"
+            or sno_val == "total"
+        ):
+            stats["summary_rows_ignored"] += 1
+            continue
+
+        stats["total_rows_read"] += 1
+
+        if not is_valid_email(email):
+            stats["invalid_emails_skipped"] += 1
+            stats["skipped_details"].append(f"Row {idx + 2}: Invalid email '{email}'")
+            continue
+
+        company = clean_company_name(company, email)
+        if not name:
+            name = extract_name_from_email_or_url(email, linkedin_url)
+
+        if email in sent_emails:
+            stats["already_sent_skipped"] += 1
+            stats["skipped_details"].append(f"Already sent: {email} ({company})")
+            continue
+
+        if is_blocked_contact(email, do_not_contact):
+            stats["do_not_contact_skipped"] += 1
+            stats["skipped_details"].append(f"Do-not-contact: {email} ({company})")
+            continue
+
+        if email in seen_emails:
+            stats["duplicates_removed"] += 1
+            stats["skipped_details"].append(f"Duplicate: {email} ({company})")
+            continue
+
+        seen_emails.add(email)
+
+        if not company_url and "@" in email:
+            domain = email.split("@", 1)[1]
+            if domain not in {"gmail.com", "yahoo.com", "hotmail.com", "outlook.com", "icloud.com"}:
+                company_url = f"https://{domain}"
+
+        if not notes and category:
+            notes = f"Category: {category}" + (f" | Target Role: {role}" if role else "")
+
+        campaign_row = {col: "" for col in ACTIVE_CAMPAIGN_COLUMNS}
+        campaign_row.update({
+            "name": name,
+            "email": email,
+            "company": company,
+            "role": role,
+            "category": category,
+            "company_url": company_url,
+            "linkedin_url": linkedin_url,
+            "job_url": job_url,
+            "notes": notes,
+            "status": "PENDING",
+            "followup_status": "PENDING",
+        })
+        clean_rows.append(campaign_row)
+
+    save_active_campaign(clean_rows, active_path)
+    stats["final_ready_count"] = len(clean_rows)
+    logger.info(
+        f"Ingested {input_path} -> {active_path}: "
+        f"{stats['total_rows_read']} read, {stats['final_ready_count']} ready."
+    )
+    return stats
 
 
-def clean_and_merge_all():
-    base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-    dirty_dir = os.path.join(base_dir, "dirty_data")
-    
-    hr_file = os.path.join(dirty_dir, "HR Email List  - Sheet1.csv")
-    founders_file = os.path.join(dirty_dir, "maild ids - Progress.csv")
+def print_ingestion_summary(stats: Dict[str, Any]) -> None:
+    """Print human-readable summary of lead cleaning and ingestion."""
+    print("\n" + "=" * 62)
+    print("  LEAD INGESTION & CLEANING SUMMARY")
+    print("=" * 62)
+    print(f"Input file:             {stats['input_path']}")
+    print(f"Output queue:           {stats['output_path']}")
+    print("-" * 62)
+    print(f"Total rows read:        {stats['total_rows_read']}")
+    print(f"Duplicates removed:     {stats['duplicates_removed']}")
+    print(f"Already-sent skipped:   {stats['already_sent_skipped']}")
+    print(f"Do-not-contact skipped: {stats['do_not_contact_skipped']}")
+    print(f"Invalid emails skipped: {stats['invalid_emails_skipped']}")
+    print("-" * 62)
+    print(f"Final ready count:      {stats['final_ready_count']}")
+    print("=" * 62)
+    if stats["skipped_details"]:
+        print("\nSkipped records:")
+        for msg in stats["skipped_details"]:
+            print(f"  - {msg}")
+    print()
 
-    hr_leads = parse_hr_email_list(hr_file)
-    founders_leads = parse_founders_list(founders_file)
-
-    all_leads = hr_leads + founders_leads
-
-    # Deduplicate primarily on email
-    unique_leads = []
-    seen_emails = set()
-
-    for l in all_leads:
-        em = l["email"].lower().strip()
-        if em not in seen_emails and len(em) > 5 and "." in em:
-            seen_emails.add(em)
-            unique_leads.append(l)
-
-    output_path = os.path.join(base_dir, "data", "cleaned_leads.csv")
-    df = pd.DataFrame(unique_leads)
-    df.to_csv(output_path, index=False, encoding="utf-8")
-    print(f"Successfully cleaned and unified {len(unique_leads)} leads into {output_path}")
-    return output_path
 
 if __name__ == "__main__":
-    clean_and_merge_all()
+    parser = argparse.ArgumentParser(description="Clean and ingest CSV/XLSX leads into data/active_campaign.csv")
+    parser.add_argument("input_file", help="Path to CSV or XLSX leads file")
+    parser.add_argument("--sheet", default=None, help="Optional Excel sheet name")
+    parser.add_argument("--append", action="store_true", help="Append to existing data/active_campaign.csv instead of replacing")
+    args = parser.parse_args()
+
+    summary = ingest_leads_to_active_campaign(
+        input_path=args.input_file,
+        sheet_name=args.sheet,
+        append=args.append,
+    )
+    print_ingestion_summary(summary)

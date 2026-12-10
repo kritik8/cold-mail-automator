@@ -28,7 +28,7 @@ FORBIDDEN_PHRASES = [
 
 def count_sentences(text: str) -> int:
     """Approximate number of sentences in text."""
-    clean = re.sub(r'(?:Hi|Hello|Hey|Best|Thanks|Sincerely|Regards)[^\n]*', '', text, flags=re.IGNORECASE)
+    clean = re.sub(r'(?:Hi|Hello|Hey|Best|Warmly|Warm regards|Thanks|Sincerely|Regards)[^\n]*', '', text, flags=re.IGNORECASE)
     clean = clean.strip()
     sentences = re.split(r'[.!?]+(?:\s+|\n+)', clean)
     return len([s for s in sentences if len(s.strip()) > 5])

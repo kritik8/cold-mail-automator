@@ -1,214 +1,100 @@
 # Cold Mail Automator
 
-A clean, intentionally simple, local Python application for personalized internship and job cold-email outreach built specifically for **Kritik Jain**.
+A clean, local Python application for personalized internship and early-career cold-email outreach built for **Kritik Jain** (`B.Tech Information Technology, IIIT Bhopal`).
 
 ---
 
-## 🚀 Key Features
+## Key Features
 
-- **High-Conviction Personalization (Ankur Tyagi Framework)**:
-  - 3–5 sentences (60–120 words).
-  - Starts with relevant context/hook about the company or product.
-  - Connects ONE or TWO concrete technical proof points from your background.
-  - Ends with a natural, low-friction ask.
-  - Strictly avoids corporate fluff and robotic AI clichés (*"hope this finds you well"*, *"esteemed organization"*, *"passionate individual"*, etc.).
-- **Smart Resume Selection**:
-  - Dynamically inspects lead context (company, role, JD, tech stack, notes) and automatically matches the most relevant resume (`resume_1.pdf` for AI/ML, `resume_2.pdf` for Backend/Distributed Systems, `resume_3.pdf` for Full-Stack/Product).
-  - Attaches exactly ONE resume with a clean professional name (`Kritik_Jain_Resume.pdf`).
-- **Safety & Human-in-the-Loop Review**:
-  - Generates drafts first for terminal review before sending anything.
-  - Interactive terminal review tool (`python main.py review`) to approve, reject, edit subject/body, or skip.
-  - Duplicate detection across batches and historic sends (`data/send_history.json`).
-  - Global blacklist (`data/do_not_contact.txt`).
-  - Conservative pacing delays (30s–90s randomized) and maximum email limits per run.
-- **LiteLLM Powered**:
-  - Compatible with any model (Gemini, OpenAI GPT-4o, Claude 3.5 Sonnet, Groq, etc.).
-  - Automatic Mock LLM fallback for testing without consuming API credits.
+- **Dual-Mailbox Round-Robin Sending & 2-Day Threaded Follow-ups**:
+  - Balances daily sends evenly across `jkritik8@gmail.com` and `jkritik894@gmail.com`.
+  - Default daily limits: **15 initial + 15 follow-ups per mailbox** (30/account, 60/day) with randomized jitter (`120s–360s`).
+  - Tracks `sender_email` and `Message-ID` in `data/send_history.json` so 2-day follow-ups are always sent from the exact same mailbox in the same email thread (`In-Reply-To` / `References`).
+- **Smart Resume Matching & Personalization**:
+  - Matches each lead to the best-fit resume (`Kritik_Jain_CV.pdf` through `Kritik_Jain_CV4.pdf`) via `config/resumes.json`.
+  - Uses LiteLLM with deterministic offline fallback and automated cliché/quality checks (`src/quality_checker.py`).
+- **Unified Lead Ingestion & Deduplication**:
+  - `src/csv_loader.py` and `src/clean_leads.py` support `.xlsx` and `.csv` (including multi-row preamble header detection), normalize schemas, and filter out `data/send_history.json`, `data/do_not_contact.txt` (emails and domains), duplicates, and invalid emails into `data/active_campaign.csv`.
+- **LiteLLM Startup Lead Finder**:
+  - `src/lead_finder.py` discovers hiring startups from Y Combinator and startup funding RSS feeds, extracts structured role fits (`SDE Intern`, `FDE Intern`, `GTM`) via LiteLLM, generates founder email patterns, verifies DNS MX records via `dnspython`, and appends deduplicated leads to `data/raw_leads/discovered_leads_YYYY_MM_DD.csv`.
 
 ---
 
-## 📁 Project Structure
+## Project Structure
 
-```
+```text
 cold-mail-automator/
-├── main.py                     # CLI Entrypoint
-├── requirements.txt            # Python dependencies
-├── .env.example                # Configuration template
-├── README.md                   # Documentation
-│
+├── main.py                      # Unified CLI entrypoint
+├── requirements.txt             # Python dependencies
+├── pytest.ini                   # Pytest configuration
+├── .env.example                 # Environment & dual-SMTP template
 ├── config/
-│   ├── profile.json            # Kritik's public profile, links, and signature
-│   └── resumes.json            # Parsed & structured resume intelligence
-│
-├── resumes/
-│   ├── resume_1.pdf            # AI / ML & LLM Engineering resume
-│   ├── resume_2.pdf            # Backend & Distributed Systems resume
-│   └── resume_3.pdf            # Full-Stack & Software Engineering resume
-│
+│   ├── profile.json             # Sender profile, links, and signature
+│   └── resumes.json             # Structured resume profiles
+├── resumes/                     # PDF resumes (Kritik_Jain_CV*.pdf)
 ├── data/
-│   ├── leads_sample.csv        # Sample leads CSV
-│   ├── do_not_contact.txt      # Blacklisted emails
-│   └── send_history.json       # Record of sent emails (deduplication)
-│
-├── output/
-│   ├── generated_emails.csv    # Drafts with status (GENERATED/APPROVED/SENT)
-│   └── generated_emails.json   # Full JSON structured drafts
-│
+│   ├── raw_leads/               # Raw CSV/XLSX lead inputs & discovered leads
+│   ├── active_campaign.csv      # Single active sending queue
+│   ├── send_history.json        # Master deduplication & thread history log
+│   └── do_not_contact.txt       # Master email & domain blocklist
 ├── logs/
-│   └── app.log                 # Execution logs (passwords/keys redacted)
-│
-└── src/
-    ├── config.py               # Settings loader
-    ├── csv_loader.py           # CSV/XLSX parser & normalizer
-    ├── pdf_parser.py           # PDF text extractor & resume profiler
-    ├── company_research.py     # Public website text scraper
-    ├── llm.py                  # LiteLLM client & mock generator
-    ├── resume_selector.py      # Lead-to-resume matching engine
-    ├── email_generator.py      # Cold outreach copywriter engine
-    ├── quality_checker.py      # Automated tone & constraint gatekeeper
-    ├── reviewer.py             # Interactive CLI review interface
-    ├── smtp_sender.py          # SMTP TLS sender with attachments
-    ├── storage.py              # Persistence & history tracking
-    └── logger.py               # Credential-masked logging
+│   └── app.log                  # Execution logs (credentials redacted)
+├── output/                      # Optional interactive draft outputs
+├── src/
+│   ├── clean_leads.py           # CSV/XLSX cleaner & active_campaign.csv ingestor
+│   ├── company_research.py      # Public website text scraper
+│   ├── config.py                # Dual-SMTP & rate-limit settings loader
+│   ├── csv_loader.py            # CSV/XLSX parser with preamble detection
+│   ├── email_generator.py       # Initial & 2-day follow-up draft generator
+│   ├── lead_finder.py           # YC/RSS + LiteLLM + MX lead discovery
+│   ├── llm.py                   # LiteLLM client with deterministic fallback
+│   ├── logger.py                # Credential-masked logger
+│   ├── models.py                # Pydantic data models
+│   ├── pdf_parser.py            # Resume PDF text extractor & profiler
+│   ├── quality_checker.py       # Tone & constraint gatekeeper
+│   ├── resume_selector.py       # Heuristic + LLM resume matcher
+│   ├── reviewer.py              # Interactive CLI draft reviewer
+│   ├── scheduler.py             # Dual-mailbox batch & 2-day follow-up dispatcher
+│   ├── smtp_sender.py           # Multi-account SMTP TLS/MIME sender
+│   └── storage.py               # Persistence for history, blocklist & active queue
+└── tests/
+    └── test_all.py              # Unit and integration tests
 ```
 
 ---
 
-## 🛠️ Quickstart & Setup
+## Quickstart & Commands
 
-### 1. Requirements
-- Python 3.10, 3.11, or 3.12
-
-### 2. Installation
-Install the dependencies:
-```bash
+### 1. Setup
+```powershell
 pip install -r requirements.txt
-```
-
-### 3. Setup Environment Variables
-Copy `.env.example` to `.env`:
-```bash
 copy .env.example .env
 ```
-Edit `.env` with your preferred LLM and SMTP credentials:
-```ini
-# LLM Provider
-GEMINI_API_KEY=AIzaSy...
-LLM_MODEL=gemini/gemini-1.5-flash
+Fill in `SMTP_EMAIL_1`, `SMTP_PASSWORD_1`, `SMTP_EMAIL_2`, `SMTP_PASSWORD_2` (Gmail App Passwords), and your LiteLLM credentials in `.env`.
 
-# For OpenAI:
-# OPENAI_API_KEY=sk-...
-# LLM_MODEL=openai/gpt-4o-mini
-
-# SMTP Settings (Gmail Example)
-SMTP_HOST=smtp.gmail.com
-SMTP_PORT=587
-SMTP_USERNAME=jkritik8@gmail.com
-SMTP_PASSWORD=your_16_char_google_app_password
-SMTP_USE_TLS=true
-TEST_EMAIL=jkritik8@gmail.com
-
-# Conservative Sending Rate
-MIN_DELAY_SECONDS=30
-MAX_DELAY_SECONDS=90
-MAX_EMAILS_PER_RUN=100
-```
-> **Note**: For Gmail, use an **App Password** (Google Account → Security → 2-Step Verification → App passwords).
-
-### 4. Provide Your 3 Resumes
-Place your 3 PDF resumes in the `resumes/` folder:
-- `resumes/resume_1.pdf` (e.g. AI / ML focus)
-- `resumes/resume_2.pdf` (e.g. Backend & Systems focus)
-- `resumes/resume_3.pdf` (e.g. Full-Stack / Product focus)
-
-To inspect and verify how the tool analyzes your resumes:
-```bash
-python main.py analyze-resumes
+### 2. Ingest Raw Leads (`.csv` or `.xlsx`)
+```powershell
+python -m src.clean_leads "data/raw_leads/December Ending Batch.xlsx"
 ```
 
----
+### 3. Dry-Run & Live Dispatch (Dual-Mailbox + 2-Day Follow-ups)
+```powershell
+# Preview today's queues, sample emails, and 2-day follow-up schedule
+python -m src.scheduler --dry-run
 
-## 📋 Standard Workflow
+# Send today's batch live across both Gmail accounts
+python -m src.scheduler --live
+```
+Optional overrides: `--initial-limit 20 --followup-limit 15 --min-delay 60 --max-delay 120`.
 
-### Step 1: Prepare Leads File (`.csv` or `.xlsx`)
-Create or export your contacts CSV/Excel file.
-
-**Supported Columns** (only `name`, `email`, and `company` are mandatory):
-```csv
-name,email,company,role,company_url,linkedin_url,job_url,notes
-Rahul Sharma,rahul@xyz.ai,XYZ AI,Founder,https://xyz.ai,,,Building AI coding agents
-Priya Mehta,priya@scaleinfra.io,ScaleInfra,Engineering Manager,https://scaleinfra.io,,,Distributed systems in Go
+### 4. Discover New Leads (SDE / FDE / GTM)
+```powershell
+python -m src.lead_finder --source all --limit 15
 ```
 
-### Step 2: Generate Personalized Drafts
-```bash
-python main.py generate data/leads_sample.csv
-```
-This will:
-1. Deduplicate and filter out blacklisted/already-sent contacts.
-2. Fetch clean public context from `company_url` or `job_url` if provided.
-3. Select the best resume with rationale.
-4. Craft a personalized 3–5 sentence cold email + 3 subject line options.
-5. Run the automated quality control check.
-6. Save all drafts to `output/generated_emails.csv` and `output/generated_emails.json`.
-
-### Step 3: Interactive Review & Approval
-```bash
-python main.py review
-```
-Interactive terminal interface to inspect each draft:
-- Press `a` to **Approve** (mark ready to send).
-- Press `r` to **Reject**.
-- Press `e` to **Edit** the subject or body directly in the terminal.
-- Press `s` to **Skip** (remain pending).
-- Press `q` to **Quit** (progress is auto-saved).
-
-To re-review all drafts including previously approved ones:
-```bash
-python main.py review --all
-```
-
-### Step 4: Test SMTP Connection
-Before sending to external leads, send a test email to yourself:
-```bash
-python main.py test-email
-```
-This verifies your SMTP credentials, TLS connection, and PDF attachment delivery.
-
-### Step 5: Send Approved Emails
-```bash
-python main.py send
-```
-- Only sends drafts with `status == APPROVED`.
-- Never resends to contacts already present in `data/send_history.json`.
-- Applies randomized delays (`30s–90s`) between emails.
-- Updates statuses in `output/generated_emails.csv` and logs events in `logs/app.log`.
-
-### Step 6: Check Campaign Status
-```bash
+### 5. Status, SMTP Test & Tests
+```powershell
 python main.py status
-```
-Shows a breakdown of generated, approved, sent, and failed emails.
-
----
-
-## 🛡️ Safety & Blacklisting
-
-To prevent reaching out to specific emails or domains:
-Add them to `data/do_not_contact.txt` (one email per line).
-Any lead in this file will automatically be skipped during generation and sending.
-
----
-
-## 🧪 Running Tests
-
-Run the test suite:
-```bash
+python main.py test-email
 pytest -v
 ```
-All unit tests verify:
-- Lead normalization & email validation
-- Resume matching algorithms
-- Tone and cliché detection heuristics
-- Blacklist & duplicate protection
-- MIME attachment encoding
