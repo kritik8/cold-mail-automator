@@ -493,10 +493,14 @@ def dispatch_active_campaign(
         if not phase_items:
             return
         _connect_needed({s for _, _, s in phase_items})
+        exhausted_mailboxes: set = set()
         for local_pos, (kind, row_idx, sender_em) in enumerate(phase_items, 1):
             pos = global_offset + local_pos
             row = rows[row_idx]
             acc = account_map.get(sender_em)
+            if sender_em in exhausted_mailboxes:
+                print(f"[{pos}/{total_queued}] {YELLOW}Skipping {row['email']} ({sender_em} reached daily Gmail limit; kept pending).{RESET}")
+                continue
             if not acc or sender_em not in servers:
                 print(f"[{pos}/{total_queued}] {YELLOW}Skipping {row['email']} (mailbox {sender_em} unavailable).{RESET}")
                 continue
@@ -608,13 +612,19 @@ def dispatch_active_campaign(
                         "followup_1_sender_email": acc.email,
                     })
             else:
-                stats["failed"] += 1
-                print(f" {RED}[FAILED: {err}]{RESET}")
-                if kind == "INITIAL":
-                    row["status"] = "FAILED"
+                err_low = (err or "").lower()
+                if "5.4.5" in err_low or "daily user sending limit" in err_low:
+                    exhausted_mailboxes.add(sender_em)
+                    print(f" {YELLOW}[DAILY LIMIT REACHED for {acc.email} — keeping {row['email']} pending]{RESET}")
+                    logger.warning(f"Daily Gmail limit reached for {acc.email}; pausing further sends from this mailbox.")
                 else:
-                    row["followup_status"] = "FAILED"
-                logger.error(f"Failed {kind} to {row['email']} via {acc.email}: {err}")
+                    stats["failed"] += 1
+                    print(f" {RED}[FAILED: {err}]{RESET}")
+                    if kind == "INITIAL":
+                        row["status"] = "FAILED"
+                    else:
+                        row["followup_status"] = "FAILED"
+                    logger.error(f"Failed {kind} to {row['email']} via {acc.email}: {err}")
 
             save_active_campaign(rows, config.active_campaign_path)
 
