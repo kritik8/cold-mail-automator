@@ -24,28 +24,44 @@ def _format_salutation_name(name: str) -> str:
 def _pick_heuristic_resume(lead: Lead, resume_profiles: Dict[str, ResumeProfile]) -> str:
     """Select the best matching resume filename from available profiles using domain keywords."""
     if not resume_profiles:
-        return "Kritik_Jain_CV.pdf"
+        return "Kritik_Jain_CV5.pdf"
 
     available = list(resume_profiles.keys())
     lead_txt = f"{lead.company} {lead.role} {lead.notes}".lower()
 
+    # 1. Python / FastAPI / Django / Full-Stack -> CV5
+    if any(k in lead_txt for k in [
+        "python", "fastapi", "django", "flask", "uvicorn",
+        "full-stack", "fullstack", "full stack", "reactjs", "react"
+    ]):
+        for r_file, prof in resume_profiles.items():
+            if "cv5" in r_file.lower() or "fastapi" in prof.resume_name.lower():
+                return r_file
+
+    # 2. Computer Vision / Research / Deep Learning -> CV4
     if any(k in lead_txt for k in ["computer vision", "vision", "yolo", "research", "deep learning", "robotics"]):
         for r_file, prof in resume_profiles.items():
             if "vision" in prof.resume_name.lower() or "research" in prof.resume_name.lower() or "cv4" in r_file.lower():
                 return r_file
 
-    if any(k in lead_txt for k in ["ai", "llm", "rag", "agent", "genai", "machine learning", "ml", "nlp", "fde"]):
+    # 3. Applied AI / LLM / GenAI / Voice AI / Agentic AI -> CV3
+    if any(k in lead_txt for k in [
+        "ai", "llm", "rag", "agent", "agentic", "genai", "generative ai",
+        "voice ai", "machine learning", "ml", "nlp", "fde"
+    ]):
         for r_file, prof in resume_profiles.items():
             if "applied ai" in prof.resume_name.lower() or "llm" in prof.resume_name.lower() or "cv3" in r_file.lower():
                 return r_file
 
-    if any(k in lead_txt for k in ["full-stack", "fullstack", "react", "next.js", "node", "frontend", "web", "gtm"]):
+    # 4. Node.js / Express / JS Web Platform -> CV2
+    if any(k in lead_txt for k in ["node", "express", "javascript", "typescript", "web platform", "frontend"]):
         for r_file, prof in resume_profiles.items():
-            if "web" in prof.resume_name.lower() or "full-stack" in prof.resume_name.lower() or "cv2" in r_file.lower():
+            if "node" in prof.resume_name.lower() or "cv2" in r_file.lower():
                 return r_file
 
+    # 5. Go / Cloud Native / Distributed Backend / General SDE -> CV
     for r_file, prof in resume_profiles.items():
-        if "backend" in prof.resume_name.lower() or "distributed" in prof.resume_name.lower() or r_file.lower() == "kritik_jain_cv.pdf":
+        if "distributed" in prof.resume_name.lower() or r_file.lower() == "kritik_jain_cv.pdf":
             return r_file
 
     return available[0]
@@ -97,12 +113,11 @@ RECIPIENT & COMPANY DETAILS:
 
 TASKS:
 1. Select the SINGLE most appropriate resume filename from AVAILABLE RESUMES above for this company/role.
-2. Write a cold email strictly following the Ankur Tyagi Cold Outreach Principles:
-   - Target length: 60–120 words, 3–5 sentences.
-   - Line 1 (Context Hook): Start from what the recipient or company is building. Never say "I hope this email finds you well" or "My name is...".
-   - Line 2-3 (Value & Proof Point): Reference ONE or TWO specific relevant technical accomplishments/projects from the selected resume that directly overlap with their stack/challenges.
-   - Line 4 (Clear Action/Ask): A low-friction question asking if they are open to considering you for an engineering internship / early-career role or a brief conversation.
-   - Tone: authentic, human, concise. Absolutely NO corporate fluff ("esteemed organization", "passionate individual", "revolutionary").
+2. Write a short, concise, natural, very human cold email (55–90 words, 3–4 sentences):
+   - Line 1 (Logical Context Hook): Connect directly to the specific role or what the company is building. Never say "I hope this email finds you well", "I noticed your emphasis on...", or "My name is...".
+   - Line 2 (Concrete Proof Point): Share ONE crisp, verifiable accomplishment from the selected resume that logically fits their stack (e.g., FastAPI/Uvicorn production workers or BlueChain async FastAPI APIs for Python/Full-Stack; IndiaMART Go + Langfuse LLM-as-a-Judge 89%->98.5% for AI/Voice/Backend; Nyay-Setu RAG for search/LLM).
+   - Line 3 (Natural Ask): Simple, low-friction question asking if they're open to considering you for the role or a quick chat.
+   - Tone: grounded, direct, sounds like a real final-year engineering student—zero corporate buzzwords ("revolutionary", "leverage", "synergy", "esteemed").
 3. Generate 3 distinct natural subject lines (e.g. 'Backend systems at {lead.company} — quick question', 'Interested in what you are building at {lead.company}'). Pick the best one for the primary subject.
 4. Append a clean signature:
 Warmly,
@@ -160,8 +175,8 @@ def generate_followup_draft(
     if v == 0:
         body = (
             f"Hi {salutation_name},\n\n"
-            f"Wanted to quickly follow up on my note from two days ago regarding potential {role_phrase} opportunities at {company}.\n\n"
-            f"My resume is attached again in case it's helpful—happy to share more details or jump on a quick call if your team is hiring.\n\n"
+            f"Wanted to quickly follow up on my earlier note regarding {role_phrase} opportunities at {company}.\n\n"
+            f"My resume is attached again in case it's helpful—happy to share more details or jump on a quick call if the team is hiring.\n\n"
             f"{signoff}"
         )
     elif v == 1:
@@ -205,7 +220,8 @@ def generate_email_for_lead(
     )
 
     fallback_data = {
-        "name": _format_salutation_name(lead.name),
+        "name": lead.name,
+        "email": lead.email,
         "company": lead.company,
         "role": lead.role,
         "notes": lead.notes,

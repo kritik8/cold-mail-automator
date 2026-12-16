@@ -86,6 +86,7 @@ def plan_daily_batch(
     include_followups: bool = True,
     initial_limit_override: Optional[int] = None,
     followup_limit_override: Optional[int] = None,
+    initial_sender: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Build today's sending plan across configured mailboxes:
@@ -148,10 +149,17 @@ def plan_daily_batch(
             rem_followup[orig_sender] -= 1
             queued_followups.append((idx, orig_sender))
 
-    # 2. Schedule initial sends via round-robin across accounts
+    # 2. Schedule initial sends via round-robin across accounts (or restricted to initial_sender)
     if include_initial and accounts:
+        initial_pool = accounts
+        if initial_sender:
+            target_sender = initial_sender.strip().lower()
+            initial_pool = [a for a in accounts if a.email.lower() == target_sender]
+            if not initial_pool:
+                raise ValueError(f"Requested initial sender '{initial_sender}' is not configured or active.")
+
         rr_cursor = 0
-        num_accounts = len(accounts)
+        num_accounts = len(initial_pool)
 
         for idx, row in enumerate(rows):
             email_low = (row.get("email") or "").strip().lower()
@@ -166,7 +174,7 @@ def plan_daily_batch(
             # Find next account with remaining initial quota in round-robin order
             chosen_sender: Optional[str] = None
             for offset in range(num_accounts):
-                candidate = accounts[(rr_cursor + offset) % num_accounts].email.lower()
+                candidate = initial_pool[(rr_cursor + offset) % num_accounts].email.lower()
                 if rem_initial.get(candidate, 0) > 0:
                     chosen_sender = candidate
                     rr_cursor = (rr_cursor + offset + 1) % num_accounts
@@ -354,8 +362,11 @@ def dispatch_active_campaign(
     target_time: Optional[str] = None,
     initial_limit: Optional[int] = None,
     followup_limit: Optional[int] = None,
+    initial_sender: Optional[str] = None,
     min_delay: Optional[int] = None,
     max_delay: Optional[int] = None,
+    phase_gap_min: int = 20,
+    phase_gap_max: int = 25,
     skip_initial: bool = False,
     skip_followups: bool = False,
     use_web_research: bool = False,
@@ -412,6 +423,7 @@ def dispatch_active_campaign(
         include_followups=not skip_followups,
         initial_limit_override=initial_limit,
         followup_limit_override=followup_limit,
+        initial_sender=initial_sender,
     )
 
     ensure_drafts_generated(
@@ -428,6 +440,8 @@ def dispatch_active_campaign(
 
     if dry_run:
         _print_dry_run_report(rows, plan, config, actual_min, actual_max)
+        if plan["queued_followups"] and plan["queued_initial"]:
+            print(f"Phase Cooldown Gap:    {phase_gap_min}-{phase_gap_max} minutes between follow-up batch and first-touch batch\n")
         return {
             "dry_run": True,
             "date": plan["date"],
@@ -443,37 +457,48 @@ def dispatch_active_campaign(
     servers: Dict[str, smtplib.SMTP] = {}
     account_map: Dict[str, SMTPAccount] = {}
 
-    for acc in config.active_smtp_accounts:
-        em = acc.email.lower()
-        account_map[em] = acc
-        if em in needed_emails:
-            try:
-                servers[em] = connect_smtp(config, account=acc)
-            except Exception as e:
-                print(f"{RED}[ERROR] Failed SMTP login for {acc.email}: {e}{RESET}")
-                logger.error(f"Failed SMTP login for {acc.email}: {e}")
+    def _connect_needed(target_emails: set) -> None:
+        for acc in config.active_smtp_accounts:
+            em = acc.email.lower()
+            account_map[em] = acc
+            if em in target_emails and em not in servers:
+                try:
+                    servers[em] = connect_smtp(config, account=acc)
+                except Exception as e:
+                    print(f"{RED}[ERROR] Failed SMTP login for {acc.email}: {e}{RESET}")
+                    logger.error(f"Failed SMTP login for {acc.email}: {e}")
 
-    send_queue: List[Tuple[str, int, str]] = []
-    for idx, sender_em in plan["queued_followups"]:
-        send_queue.append(("FOLLOWUP", idx, sender_em))
-    for idx, sender_em in plan["queued_initial"]:
-        send_queue.append(("INITIAL", idx, sender_em))
+    def _close_all_servers() -> None:
+        for srv in list(servers.values()):
+            try:
+                srv.quit()
+            except Exception:
+                pass
+        servers.clear()
+
+    fu_queue: List[Tuple[str, int, str]] = [("FOLLOWUP", idx, s) for idx, s in plan["queued_followups"]]
+    init_queue: List[Tuple[str, int, str]] = [("INITIAL", idx, s) for idx, s in plan["queued_initial"]]
+    total_queued = len(fu_queue) + len(init_queue)
 
     stats = {
         "dry_run": False,
         "date": plan["date"],
-        "total_queued": len(send_queue),
+        "total_queued": total_queued,
         "initial_sent": 0,
         "followup_sent": 0,
         "failed": 0,
     }
 
-    try:
-        for pos, (kind, row_idx, sender_em) in enumerate(send_queue, 1):
+    def _process_phase(phase_items: List[Tuple[str, int, str]], global_offset: int) -> None:
+        if not phase_items:
+            return
+        _connect_needed({s for _, _, s in phase_items})
+        for local_pos, (kind, row_idx, sender_em) in enumerate(phase_items, 1):
+            pos = global_offset + local_pos
             row = rows[row_idx]
             acc = account_map.get(sender_em)
             if not acc or sender_em not in servers:
-                print(f"[{pos}/{len(send_queue)}] {YELLOW}Skipping {row['email']} (mailbox {sender_em} unavailable).{RESET}")
+                print(f"[{pos}/{total_queued}] {YELLOW}Skipping {row['email']} (mailbox {sender_em} unavailable).{RESET}")
                 continue
 
             if kind == "INITIAL":
@@ -514,7 +539,7 @@ def dispatch_active_campaign(
                 in_reply_to = orig_mid
                 references = orig_mid
 
-            print(f"[{pos}/{len(send_queue)}] [{kind}] [{acc.email}] -> {row['name']} <{row['email']}> @ {row['company']}...", end="", flush=True)
+            print(f"[{pos}/{total_queued}] [{kind}] [{acc.email}] -> {row['name']} <{row['email']}> @ {row['company']}...", end="", flush=True)
             srv = servers.get(sender_em)
             success, msg_id, err = send_single_draft(
                 draft=draft,
@@ -593,16 +618,30 @@ def dispatch_active_campaign(
 
             save_active_campaign(rows, config.active_campaign_path)
 
-            if pos < len(send_queue):
+            if local_pos < len(phase_items):
                 delay = random.uniform(actual_min, actual_max)
                 print(f"  {DIM}Waiting {delay:.1f}s ({delay/60:.1f}m) jitter before next send...{RESET}")
                 time.sleep(delay)
+
+    try:
+        if fu_queue:
+            print(f"\n{CYAN}--- Phase 1: Sending {len(fu_queue)} Due Follow-up Email(s) ---{RESET}")
+            _process_phase(fu_queue, global_offset=0)
+            _close_all_servers()
+
+        if fu_queue and init_queue and phase_gap_max > 0:
+            gap_lo = min(phase_gap_min, phase_gap_max)
+            gap_hi = max(phase_gap_min, phase_gap_max)
+            gap_sec = random.uniform(gap_lo * 60, gap_hi * 60)
+            print(f"\n{YELLOW}[PHASE GAP] Follow-up batch finished. Waiting {gap_sec/60:.1f} minutes before first-touch outreach...{RESET}")
+            logger.info(f"Phase gap cooldown: sleeping {gap_sec:.1f}s ({gap_sec/60:.1f}m) between follow-ups and initial sends.")
+            time.sleep(gap_sec)
+
+        if init_queue:
+            print(f"\n{CYAN}--- Phase 2: Sending {len(init_queue)} First-Touch Email(s) ---{RESET}")
+            _process_phase(init_queue, global_offset=len(fu_queue))
     finally:
-        for srv in servers.values():
-            try:
-                srv.quit()
-            except Exception:
-                pass
+        _close_all_servers()
 
     print(f"\n{CYAN}{'=' * 62}{RESET}")
     print(f"Batch Complete: {GREEN}{stats['initial_sent']} Initial{RESET} | {GREEN}{stats['followup_sent']} Follow-ups{RESET} | {RED}{stats['failed']} Failed{RESET}")
@@ -646,8 +685,11 @@ if __name__ == "__main__":
     parser.add_argument("--time", type=str, default=None, help="Optional wait-until time (HH:MM or YYYY-MM-DD HH:MM:SS)")
     parser.add_argument("--initial-limit", type=int, default=None, help="Override daily initial send limit per mailbox")
     parser.add_argument("--followup-limit", type=int, default=None, help="Override daily follow-up send limit per mailbox")
+    parser.add_argument("--sender", type=str, default=None, help="Restrict initial sends to a specific mailbox (e.g. jkritik8@gmail.com)")
     parser.add_argument("--min-delay", type=int, default=None, help="Override minimum jitter delay in seconds")
     parser.add_argument("--max-delay", type=int, default=None, help="Override maximum jitter delay in seconds")
+    parser.add_argument("--phase-gap-min", type=int, default=20, help="Minimum cooldown minutes between follow-ups and initial sends (default: 20)")
+    parser.add_argument("--phase-gap-max", type=int, default=25, help="Maximum cooldown minutes between follow-ups and initial sends (default: 25)")
     parser.add_argument("--skip-initial", action="store_true", help="Skip initial cold emails")
     parser.add_argument("--skip-followups", action="store_true", help="Skip due 2-day follow-up emails")
     parser.add_argument("--research", action="store_true", help="Fetch public company website context during generation")
@@ -660,8 +702,11 @@ if __name__ == "__main__":
         target_time=args.time,
         initial_limit=args.initial_limit,
         followup_limit=args.followup_limit,
+        initial_sender=args.sender,
         min_delay=args.min_delay,
         max_delay=args.max_delay,
+        phase_gap_min=args.phase_gap_min,
+        phase_gap_max=args.phase_gap_max,
         skip_initial=args.skip_initial,
         skip_followups=args.skip_followups,
         use_web_research=args.research,

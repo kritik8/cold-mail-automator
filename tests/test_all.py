@@ -334,3 +334,28 @@ def test_lead_finder_patterns_and_dedup(monkeypatch, tmp_path):
     assert res2["skipped_duplicate_or_blocked"] == 1
 
 
+def test_cv5_python_fastapi_selection_and_human_signature():
+    from src.config import load_config
+    from src.pdf_parser import load_resume_profiles
+    from src.email_generator import _pick_heuristic_resume, generate_email_for_lead
+
+    cfg = load_config()
+    profiles = load_resume_profiles(cfg.resumes_dir, cfg.config_dir)
+    assert "Kritik_Jain_CV5.pdf" in profiles
+
+    py_lead = Lead(
+        name="Priya",
+        email="priya@uplabh.com",
+        company="Uplabh",
+        role="Backend Intern (Python/Django)",
+        category="Generic Hiring Inbox",
+    )
+    assert _pick_heuristic_resume(py_lead, profiles) == "Kritik_Jain_CV5.pdf"
+
+    draft = generate_email_for_lead(py_lead, profiles, cfg.sender_profile, model="mock")
+    assert draft.selected_resume == "Kritik_Jain_CV5.pdf"
+    assert "Warmly,\nKritik Jain" in draft.body
+    assert "[GitHub](" in draft.body and "[Portfolio](" in draft.body and "[LinkedIn](" in draft.body
+    assert "B.Tech in Information Technology" not in draft.body
+
+

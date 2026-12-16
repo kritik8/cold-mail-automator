@@ -11,7 +11,7 @@ A clean, local Python application for personalized internship and early-career c
   - Default daily limits: **15 initial + 15 follow-ups per mailbox** (30/account, 60/day) with randomized jitter (`120s–360s`).
   - Tracks `sender_email` and `Message-ID` in `data/send_history.json` so 2-day follow-ups are always sent from the exact same mailbox in the same email thread (`In-Reply-To` / `References`).
 - **Smart Resume Matching & Personalization**:
-  - Matches each lead to the best-fit resume (`Kritik_Jain_CV.pdf` through `Kritik_Jain_CV4.pdf`) via `config/resumes.json`.
+  - Matches each lead to the best-fit resume (`Kritik_Jain_CV.pdf` through `Kritik_Jain_CV5.pdf`, including Python/FastAPI-centered `Kritik_Jain_CV5.pdf`) via `config/resumes.json`.
   - Uses LiteLLM with deterministic offline fallback and automated cliché/quality checks (`src/quality_checker.py`).
 - **Unified Lead Ingestion & Deduplication**:
   - `src/csv_loader.py` and `src/clean_leads.py` support `.xlsx` and `.csv` (including multi-row preamble header detection), normalize schemas, and filter out `data/send_history.json`, `data/do_not_contact.txt` (emails and domains), duplicates, and invalid emails into `data/active_campaign.csv`.
@@ -85,7 +85,7 @@ python -m src.scheduler --dry-run
 # Send today's batch live across both Gmail accounts
 python -m src.scheduler --live
 ```
-Optional overrides: `--initial-limit 20 --followup-limit 15 --min-delay 60 --max-delay 120`.
+Optional overrides: `--initial-limit 15 --followup-limit 15 --phase-gap-min 20 --phase-gap-max 25 --min-delay 60 --max-delay 120 --sender jkritik8@gmail.com`.
 
 ### 4. Discover New Leads (SDE / FDE / GTM)
 ```powershell

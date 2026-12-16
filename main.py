@@ -284,8 +284,11 @@ def main():
     disp_parser.add_argument("--time", default=None, help="Optional wait-until time (HH:MM or YYYY-MM-DD HH:MM:SS)")
     disp_parser.add_argument("--initial-limit", type=int, default=None, help="Override daily initial send limit per mailbox")
     disp_parser.add_argument("--followup-limit", type=int, default=None, help="Override daily follow-up send limit per mailbox")
+    disp_parser.add_argument("--sender", default=None, help="Restrict initial sends to a specific mailbox")
     disp_parser.add_argument("--min-delay", type=int, default=None, help="Override minimum jitter delay in seconds")
     disp_parser.add_argument("--max-delay", type=int, default=None, help="Override maximum jitter delay in seconds")
+    disp_parser.add_argument("--phase-gap-min", type=int, default=20, help="Minimum cooldown minutes between follow-ups and initial sends")
+    disp_parser.add_argument("--phase-gap-max", type=int, default=25, help="Maximum cooldown minutes between follow-ups and initial sends")
     disp_parser.add_argument("--mock", action="store_true", help="Use offline mock LLM generation")
 
     # find-leads
@@ -328,8 +331,11 @@ def main():
             target_time=args.time,
             initial_limit=args.initial_limit,
             followup_limit=args.followup_limit,
+            initial_sender=args.sender,
             min_delay=args.min_delay,
             max_delay=args.max_delay,
+            phase_gap_min=args.phase_gap_min,
+            phase_gap_max=args.phase_gap_max,
             force_mock_llm=args.mock,
         )
     elif args.command == "find-leads":

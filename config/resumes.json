@@ -187,5 +187,53 @@
       "Robotics/Autonomous",
       "Simulation / Game AI"
     ]
+  },
+  "Kritik_Jain_CV5.pdf": {
+    "filename": "Kritik_Jain_CV5.pdf",
+    "file_path": "C:\\Users\\Kratik\\IIIT Academics\\Hustle\\cold-mail-automator\\resumes\\Kritik_Jain_CV5.pdf",
+    "resume_name": "Full-Stack & Python/FastAPI Engineering Resume (Python / FastAPI / ReactJS)",
+    "target_profile": "Full-Stack Engineer, Python Developer, FastAPI Backend Engineer, Backend Intern (Python/Django), SDE Intern",
+    "key_skills": [
+      "Python",
+      "FastAPI",
+      "ReactJS",
+      "Asynchronous REST APIs",
+      "Go",
+      "Node.js",
+      "PostgreSQL",
+      "Redis",
+      "MongoDB",
+      "Docker",
+      "OpenTelemetry"
+    ],
+    "strongest_experiences": [
+      "SDE Intern at IndiaMART InterMESH: Deployed intent-based Suggestive Replies and embedding-and-clustering models to GPU-backed FastAPI/Uvicorn production workers; owned Go backend AI Auditor with Langfuse and LLM-as-a-Judge raising accuracy from 89% to 98.5%.",
+      "ML Intern at Qriocity: Built an Aadhaar OCR system (Tesseract.js, +28% accuracy) and face verification module (face-api.js, 97.6% match accuracy) to automate KYC."
+    ],
+    "strongest_projects": [
+      "BlueChain (Python/FastAPI/ReactJS): Built a modular FastAPI backend with 5+ asynchronous REST APIs for geospatial carbon intelligence, schema validation, and tamper-evident reporting.",
+      "Nyay-Setu (RAG API): Engineered embeddings and semantic vector search retrieval pipeline improving relevance by 20% with sub-second search."
+    ],
+    "relevant_keywords": [
+      "python",
+      "fastapi",
+      "uvicorn",
+      "django",
+      "flask",
+      "full-stack",
+      "fullstack",
+      "full stack",
+      "reactjs",
+      "react",
+      "async",
+      "rest api",
+      "backend"
+    ],
+    "suitable_categories": [
+      "Python/FastAPI",
+      "Full-Stack",
+      "Backend Python",
+      "Web & API Engineering"
+    ]
   }
 }

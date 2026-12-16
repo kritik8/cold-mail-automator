@@ -195,6 +195,15 @@ def ingest_leads_to_active_campaign(
         if not name:
             name = extract_name_from_email_or_url(email, linkedin_url)
 
+        if not category or category.lower() in {"contact not stated", "unknown", "n/a"}:
+            local_part = email.split("@", 1)[0].split("+", 1)[0]
+            generic_prefixes = {
+                "hr", "careers", "career", "jobs", "hiring", "recruiting", "recruitment",
+                "talent", "support", "contact", "info", "founders", "founder", "team",
+                "internship", "internships", "connect", "admin", "official", "hello", "apply",
+            }
+            category = "Generic Hiring Inbox" if local_part in generic_prefixes else "Direct Contact"
+
         if email in sent_emails:
             stats["already_sent_skipped"] += 1
             stats["skipped_details"].append(f"Already sent: {email} ({company})")

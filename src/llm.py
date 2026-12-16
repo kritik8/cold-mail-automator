@@ -38,75 +38,157 @@ def clean_json_response(raw_response: str) -> Dict[str, Any]:
 
 
 def mock_generate_email(lead_data: Dict[str, Any], sender_name: str = "Kritik Jain") -> Dict[str, Any]:
-    """Generate high-quality mock responses for testing and offline execution."""
-    name = lead_data.get("name", "there")
-    if name and any(w in name.lower() for w in ["team", "recruiting", "hiring", "careers", "hr"]):
-        first_name = name
-    else:
-        first_name = name.split()[0] if name else "there"
-    company = lead_data.get("company", "your team")
-    role = lead_data.get("role", "")
-    notes = lead_data.get("notes", "").lower()
-    selected_resume = lead_data.get("selected_resume", "resume_1.pdf")
+    """Generate concise, natural, human-sounding cold email drafts tailored to role, resume, and recipient type."""
+    import hashlib
 
-    # Tailor based on selected track
-    if "cv3" in selected_resume.lower() or "resume_1" in selected_resume or any(k in notes for k in ["ai", "llm", "rag", "agent"]):
-        subject = f"AI / LLM engineering at {company} — quick question"
-        alt_subjects = [
-            f"Interested in what you're building at {company}",
-            f"Question regarding AI systems at {company}",
-            f"Exploring AI & LLM internship opportunities at {company}"
-        ]
-        body = (
-            f"Hi {first_name},\n\n"
-            f"I've been following {company}'s work and really appreciate your focus on practical AI workflows. "
-            f"I'm a final-year B.Tech Information Technology student at IIIT Bhopal specializing in LLM systems and evaluation, "
-            f"where I built an automated Go AI Auditor at IndiaMART using Langfuse and LLM-as-a-Judge, raising audit accuracy to 98.5%. "
-            f"Would you be open to considering me for an AI / software engineering internship role on your team?\n\n"
-            f"Warmly,\n{sender_name}\n\n"
-            f"[GitHub](https://github.com/kritik8) | [Portfolio](https://kritikjain.in) | [LinkedIn](https://www.linkedin.com/in/kritik-jain-064350356/)"
+    name = (lead_data.get("name") or "").strip()
+    company = (lead_data.get("company") or "your team").strip()
+    role = (lead_data.get("role") or "").strip()
+    notes = (lead_data.get("notes") or "").lower()
+    email = (lead_data.get("email") or "").strip().lower()
+    selected_resume = lead_data.get("selected_resume", "Kritik_Jain_CV5.pdf")
+
+    is_team_inbox = (
+        not name
+        or any(w in name.lower() for w in ["team", "recruiting", "hiring", "careers", "hr"])
+        or (email and email.split("@", 1)[0] in {"hr", "careers", "career", "jobs", "hiring", "support", "contact", "info", "founders", "talent", "internship", "connect", "admin", "official", "hello"})
+    )
+    salutation_name = f"{company} team" if is_team_inbox else name.split()[0]
+
+    role_phrase = role if role else "software engineering intern"
+    role_low = role_phrase.lower()
+    text_ctx = f"{role_low} {notes} {company.lower()}"
+    variant = int(hashlib.md5(f"{company}|{email}".encode("utf-8")).hexdigest(), 16) % 3
+
+    sig_block = (
+        f"Warmly,\n{sender_name}\n\n"
+        f"[GitHub](https://github.com/kritik8) | [Portfolio](https://kritikjain.in) | [LinkedIn](https://www.linkedin.com/in/kritik-jain-064350356/)"
+    )
+
+    if "cv5" in selected_resume.lower() or any(k in text_ctx for k in ["python", "fastapi", "django", "full-stack", "fullstack", "full stack", "react"]):
+        if variant == 0:
+            subject = f"{role_phrase} at {company} — Kritik Jain"
+            opener = f"I saw the {role_phrase} opening at {company} and wanted to reach out directly with my resume attached."
+            proof = (
+                "I'm a final-year B.Tech IT student at IIIT Bhopal (9.64 CGPA). During my SDE internship at IndiaMART, "
+                "I shipped production ML services on GPU-backed FastAPI/Uvicorn workers, and I also built BlueChain—an async Python/FastAPI backend with ReactJS and 5+ REST APIs."
+            )
+            ask = "Would you be open to a quick chat or considering my profile if the role is still open?"
+        elif variant == 1:
+            subject = f"Reaching out for {role_phrase} at {company}"
+            opener = f"Writing to throw my hat in the ring for the {role_phrase} role at {company}."
+            proof = (
+                "I'm finishing my B.Tech in IT at IIIT Bhopal and spent this past summer at IndiaMART deploying Python/FastAPI production workers and Go audit pipelines. "
+                "Outside work, I built BlueChain using async FastAPI REST APIs and ReactJS."
+            )
+            ask = "Happy to share code or jump on a brief call if you're currently interviewing."
+        else:
+            subject = f"Python / Full-Stack engineering at {company}"
+            opener = f"Quick note regarding {role_phrase} opportunities at {company}."
+            proof = (
+                "I'm a final-year B.Tech IT student at IIIT Bhopal with hands-on experience shipping FastAPI/Uvicorn workers at IndiaMART "
+                "and building full-stack async Python + React apps like BlueChain."
+            )
+            ask = f"Are you still taking applications for {role_phrase} on your team?"
+        reason = "Role emphasizes Python/FastAPI/Full-Stack; matched Python/FastAPI-centered resume (Kritik_Jain_CV5.pdf)."
+        sig = "Python, FastAPI, and full-stack product engineering"
+
+    elif "cv3" in selected_resume.lower() or "resume_1" in selected_resume or any(k in text_ctx for k in ["ai", "llm", "rag", "agent", "voice", "genai"]):
+        is_voice = "voice" in text_ctx or "audio" in text_ctx or "call" in text_ctx
+        if is_voice:
+            subject = f"{role_phrase} at {company} — quick note"
+            opener = f"Reached out after seeing {company}'s work on voice AI—looks right up my alley for the {role_phrase} role."
+            proof = (
+                "I'm a final-year B.Tech IT student at IIIT Bhopal. At IndiaMART, I built the Go backend for a call-summary AI auditor "
+                "evaluating call audio and transcripts with Langfuse and LLM-as-a-Judge, taking accuracy from 89% to 98.5%."
+            )
+            ask = "Would love to connect briefly if you're still looking for interns on the voice/backend side."
+        elif variant == 0:
+            subject = f"{role_phrase} at {company} — Kritik Jain"
+            opener = f"Writing to share my resume for the {role_phrase} role at {company}."
+            proof = (
+                "I'm a final-year B.Tech IT student at IIIT Bhopal. At IndiaMART, I built an automated Go + Langfuse LLM-as-a-Judge auditor "
+                "across 5,000+ cases (raising accuracy from 89% to 98.5%) and deployed NLP models on FastAPI workers."
+            )
+            ask = "Are you open to a quick conversation if the team is still hiring?"
+        elif variant == 1:
+            subject = f"Applied AI & backend work for {company}"
+            opener = f"Wanted to reach out directly about the {role_phrase} position at {company}."
+            proof = (
+                "I'm in my final year of B.Tech IT at IIIT Bhopal (9.64 CGPA). My recent work includes shipping production LLM evaluation pipelines "
+                "at IndiaMART with Langfuse/OpenTelemetry and building Nyay-Setu, a low-latency RAG retrieval backend."
+            )
+            ask = "Let me know if you'd be open to considering me for the role."
+        else:
+            subject = f"Quick note on {role_phrase} at {company}"
+            opener = f"Saw that {company} is hiring for {role_phrase} and wanted to send a short note with my resume."
+            proof = (
+                "At IndiaMART, I owned an LLM evaluation pipeline (89% -> 98.5% accuracy) and deployed embedding models on GPU-backed FastAPI workers. "
+                "I've also built RAG retrieval and multimodal pipelines from scratch."
+            )
+            ask = "Would you be open to a quick chat this week?"
+        reason = "Role focuses on Applied AI/LLMs/Voice/Agents; matched Applied AI & LLM Systems resume (Kritik_Jain_CV3.pdf)."
+        sig = "LLM evaluation, Langfuse, and FastAPI AI workers"
+
+    elif "cv4" in selected_resume.lower() or any(k in text_ctx for k in ["vision", "yolo", "research", "deep learning"]):
+        subject = f"{role_phrase} at {company} — Kritik Jain"
+        opener = f"Reaching out regarding {role_phrase} opportunities at {company}."
+        proof = (
+            "I'm a final-year B.Tech IT student at IIIT Bhopal (9.64 CGPA) with applied ML and CV experience—from building YOLO perception pipelines "
+            "and KYC face verification (97.6% accuracy) at Qriocity to shipping GPU-backed FastAPI ML workers at IndiaMART."
         )
-        reason = "Lead focuses on AI/LLM engineering; matching Applied AI & LLM Systems resume."
-        sig = "AI workflows and LLM evaluation"
-    elif "cv." in selected_resume.lower() or "resume_2" in selected_resume or any(k in notes for k in ["backend", "distributed", "go", "systems", "infra"]):
-        subject = f"Backend engineering at {company} — quick question"
-        alt_subjects = [
-            f"Exploring backend opportunities at {company}",
-            f"Distributed systems & Go at {company}",
-            f"Question about engineering at {company}"
-        ]
-        body = (
-            f"Hi {first_name},\n\n"
-            f"I noticed {company}'s emphasis on scalable backend architecture and reliable services. "
-            f"As a final-year B.Tech Information Technology student at IIIT Bhopal, I engineered an automated Go service at IndiaMART "
-            f"with OpenTelemetry and BigQuery reaching 98.5% audit precision, alongside async FastAPI pipelines. "
-            f"Are you currently open to backend / SDE interns contributing to your core engineering team?\n\n"
-            f"Warmly,\n{sender_name}\n\n"
-            f"[GitHub](https://github.com/kritik8) | [Portfolio](https://kritikjain.in) | [LinkedIn](https://www.linkedin.com/in/kritik-jain-064350356/)"
+        ask = "Would you be open to a brief chat if you're considering early-career engineers or interns?"
+        reason = "Role emphasizes ML research / Computer Vision; matched ML & CV Research resume (Kritik_Jain_CV4.pdf)."
+        sig = "Computer vision, applied ML, and research"
+
+    elif "cv2" in selected_resume.lower() or any(k in text_ctx for k in ["node", "express", "javascript", "typescript"]):
+        subject = f"{role_phrase} at {company} — Kritik Jain"
+        opener = f"Wanted to share my resume for the {role_phrase} opening at {company}."
+        proof = (
+            "I'm a final-year B.Tech IT student at IIIT Bhopal. I recently built Nyay-Setu in Node.js/Express.js with semantic vector search "
+            "and spent the summer at IndiaMART building Go/FastAPI production services."
         )
-        reason = "Lead emphasizes backend and distributed architecture; matching Backend & Go resume."
-        sig = "Backend architecture and scalable services"
+        ask = "Are you still open to bringing on an intern or junior engineer for this team?"
+        reason = "Role aligns with Node.js/Web APIs; matched Node.js & Web APIs resume (Kritik_Jain_CV2.pdf)."
+        sig = "Node.js/Express APIs and backend engineering"
+
     else:
-        subject = f"Exploring software engineering opportunities at {company}"
-        alt_subjects = [
-            f"Interested in what you're building at {company}",
-            f"Full-stack engineering at {company} — quick question",
-            f"Question about engineering at {company}"
-        ]
-        body = (
-            f"Hi {first_name},\n\n"
-            f"I came across {company} and really like your product direction. "
-            f"I'm a final-year B.Tech Information Technology student at IIIT Bhopal experienced in building backend and full-stack web systems "
-            f"with Go, Node.js, FastAPI, and React, backed by strong DSA fundamentals (CodeChef 4-star). "
-            f"Would you be open to a brief chat about potential software engineering internship roles?\n\n"
-            f"Warmly,\n{sender_name}\n\n"
-            f"[GitHub](https://github.com/kritik8) | [Portfolio](https://kritikjain.in) | [LinkedIn](https://www.linkedin.com/in/kritik-jain-064350356/)"
-        )
-        reason = "General software / product engineering match; selecting Web APIs & Full-Stack resume."
-        sig = "Full-stack and backend web engineering"
+        if variant == 0:
+            subject = f"{role_phrase} at {company} — Kritik Jain"
+            opener = f"I came across the {role_phrase} role at {company} and wanted to send a quick note."
+            proof = (
+                "I'm a final-year B.Tech IT student at IIIT Bhopal (9.64 CGPA, CodeChef 4-star). At IndiaMART, I built a Go backend audit service "
+                "instrumented with OpenTelemetry and BigQuery, plus async FastAPI workers handling production traffic."
+            )
+            ask = "Would you be open to considering me if you're still hiring for the team?"
+        elif variant == 1:
+            subject = f"Backend / SDE engineering at {company}"
+            opener = f"Reaching out directly to express interest in {role_phrase} at {company}."
+            proof = (
+                "I'm wrapping up my B.Tech in IT at IIIT Bhopal and interned at IndiaMART, where I owned Go backend pipelines "
+                "with OpenTelemetry/BigQuery observability and deployed FastAPI services."
+            )
+            ask = "Happy to share more or hop on a quick call if my background fits what you need."
+        else:
+            subject = f"Quick question about {role_phrase} at {company}"
+            opener = f"Wanted to drop a quick note regarding {role_phrase} openings at {company}."
+            proof = (
+                "I'm a final-year IT undergrad at IIIT Bhopal with production internship experience in Go, Python/FastAPI, and distributed APIs at IndiaMART, "
+                "alongside 900+ DSA problems solved."
+            )
+            ask = "Is the team still open to taking on engineering interns?"
+        reason = "Role emphasizes Backend/Cloud/General SDE; matched Backend & Distributed Systems resume (Kritik_Jain_CV.pdf)."
+        sig = "Go/Python backend services and production observability"
+
+    body = f"Hi {salutation_name},\n\n{opener} {proof}\n\n{ask}\n\n{sig_block}"
+    alt_subjects = [
+        f"Quick note on {role_phrase} at {company}",
+        f"{company} — {role_phrase} (Kritik Jain)",
+        f"Interested in {role_phrase} at {company}",
+    ]
 
     return {
-        "recipient_name": name,
+        "recipient_name": name or salutation_name,
         "company": company,
         "role": role,
         "subject": subject,
@@ -115,7 +197,7 @@ def mock_generate_email(lead_data: Dict[str, Any], sender_name: str = "Kritik Ja
         "selected_resume": selected_resume,
         "resume_reason": reason,
         "personalization_signal": sig,
-        "confidence": 0.92
+        "confidence": 0.92,
     }
 
 
