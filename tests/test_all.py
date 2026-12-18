@@ -203,6 +203,9 @@ def test_dual_mailbox_config_and_round_robin(monkeypatch, tmp_path):
     monkeypatch.setenv("SMTP_PASSWORD_2", "pw2")
     monkeypatch.setenv("DAILY_INITIAL_LIMIT_PER_ACCOUNT", "15")
     monkeypatch.setenv("DAILY_FOLLOWUP_LIMIT_PER_ACCOUNT", "15")
+    for idx in (1, 2):
+        monkeypatch.delenv(f"SMTP_INITIAL_LIMIT_{idx}", raising=False)
+        monkeypatch.delenv(f"SMTP_FOLLOWUP_LIMIT_{idx}", raising=False)
 
     cfg = load_config(base_dir=str(tmp_path))
     assert len(cfg.active_smtp_accounts) == 2

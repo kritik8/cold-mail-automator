@@ -479,6 +479,27 @@ def dispatch_active_campaign(
     fu_queue: List[Tuple[str, int, str]] = [("FOLLOWUP", idx, s) for idx, s in plan["queued_followups"]]
     init_queue: List[Tuple[str, int, str]] = [("INITIAL", idx, s) for idx, s in plan["queued_initial"]]
     total_queued = len(fu_queue) + len(init_queue)
+    mx_cache: Dict[str, bool] = {}
+
+    def _has_valid_mx(email_addr: str) -> bool:
+        if "@" not in email_addr:
+            return False
+        dom = email_addr.split("@", 1)[1].strip().lower()
+        if dom in mx_cache:
+            return mx_cache[dom]
+        try:
+            import dns.resolver
+            ans = dns.resolver.resolve(dom, "MX", lifetime=3.0)
+            mx_cache[dom] = len(ans) > 0
+        except ImportError:
+            mx_cache[dom] = True
+        except Exception as exc:
+            exc_name = type(exc).__name__
+            if exc_name in {"NXDOMAIN", "NoAnswer", "NoNameservers"}:
+                mx_cache[dom] = False
+            else:
+                mx_cache[dom] = True
+        return mx_cache[dom]
 
     stats = {
         "dry_run": False,
@@ -503,6 +524,15 @@ def dispatch_active_campaign(
                 continue
             if not acc or sender_em not in servers:
                 print(f"[{pos}/{total_queued}] {YELLOW}Skipping {row['email']} (mailbox {sender_em} unavailable).{RESET}")
+                continue
+            if not _has_valid_mx(row.get("email", "")):
+                print(f"[{pos}/{total_queued}] {YELLOW}Skipping {row['email']} (domain has no DNS MX record — bounce protection).{RESET}")
+                row["bounced"] = "yes"
+                if kind == "INITIAL":
+                    row["status"] = "SKIPPED"
+                else:
+                    row["followup_status"] = "SKIPPED"
+                save_active_campaign(rows, config.active_campaign_path)
                 continue
 
             if kind == "INITIAL":

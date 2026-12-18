@@ -85,7 +85,7 @@ def _parse_smtp_accounts(
     accounts: List[SMTPAccount] = []
     seen_emails = set()
 
-    def _add(email: str, password: str) -> None:
+    def _add(email: str, password: str, init_lim: Optional[int] = None, fu_lim: Optional[int] = None) -> None:
         clean_email = (email or "").strip()
         if not clean_email or clean_email.lower() in seen_emails:
             return
@@ -98,8 +98,8 @@ def _parse_smtp_accounts(
                 port=smtp_port,
                 use_tls=smtp_use_tls,
                 use_ssl=smtp_use_ssl,
-                daily_initial_limit=daily_initial_limit,
-                daily_followup_limit=daily_followup_limit,
+                daily_initial_limit=init_lim if init_lim is not None else daily_initial_limit,
+                daily_followup_limit=fu_lim if fu_lim is not None else daily_followup_limit,
             )
         )
 
@@ -143,7 +143,11 @@ def _parse_smtp_accounts(
             em = em or legacy_user or default_email
             pw = pw or legacy_pass
         if em:
-            _add(em, pw)
+            raw_init = os.getenv(f"SMTP_INITIAL_LIMIT_{idx}", "").strip()
+            raw_fu = os.getenv(f"SMTP_FOLLOWUP_LIMIT_{idx}", "").strip()
+            init_lim = int(raw_init) if raw_init.isdigit() else None
+            fu_lim = int(raw_fu) if raw_fu.isdigit() else None
+            _add(em, pw, init_lim=init_lim, fu_lim=fu_lim)
 
     # 3. Ensure at least legacy single-account entry exists if nothing numbered matched
     if not accounts:
